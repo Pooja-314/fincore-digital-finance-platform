@@ -1,0 +1,368 @@
+openapi: 3.1.0
+info:
+  title: FinCore Primary Business API
+  version: 0.2.0
+  description: >
+    Simulated Digital Wallet, Ledger & Payment Processing REST API (Milestone 2:
+    Authentication, Authorization/RBAC, Customer Profiles, Read-Only Accounts,
+    Transactions & Ledger History). All data is synthetic. Money transfers and
+    ledger-posting endpoints are deferred to Milestone 3.
+servers:
+  - url: http://localhost:4000
+    description: Local development server
+security:
+  - BearerAuth: []
+paths:
+  /health:
+    get:
+      summary: Liveness probe
+      security: []
+      responses:
+        '200':
+          description: Service process is alive
+  /ready:
+    get:
+      summary: Readiness probe (verifies PostgreSQL connectivity)
+      security: []
+      responses:
+        '200':
+          description: Service and database dependencies are ready
+        '503':
+          description: Database dependency unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /api/v1/auth/register:
+    post:
+      summary: Register a new customer account (always assigns CUSTOMER role)
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKeyOptional'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [email, password, fullName]
+              properties:
+                email:
+                  type: string
+                  format: email
+                password:
+                  type: string
+                  minLength: 12
+                  maxLength: 128
+                fullName:
+                  type: string
+                  minLength: 2
+                  maxLength: 200
+      responses:
+        '201':
+          description: Customer registered and authenticated
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '409':
+          $ref: '#/components/responses/ConflictError'
+  /api/v1/auth/login:
+    post:
+      summary: Authenticate user and issue JWT access token + opaque refresh session
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [email, password]
+              properties:
+                email:
+                  type: string
+                  format: email
+                password:
+                  type: string
+      responses:
+        '200':
+          description: Authentication succeeded
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+  /api/v1/auth/refresh:
+    post:
+      summary: Rotate refresh session and issue a new access/refresh token pair
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [refreshToken]
+              properties:
+                refreshToken:
+                  type: string
+      responses:
+        '200':
+          description: Session rotated successfully
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+  /api/v1/auth/logout:
+    post:
+      summary: Revoke refresh session
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [refreshToken]
+              properties:
+                refreshToken:
+                  type: string
+      responses:
+        '200':
+          description: Session revoked (idempotent)
+  /api/v1/auth/me:
+    get:
+      summary: Retrieve authenticated user identity and linked customer summary
+      responses:
+        '200':
+          description: Current authenticated user
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+  /api/v1/customers/me:
+    get:
+      summary: Retrieve authenticated customer profile
+      responses:
+        '200':
+          description: Customer profile
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+    patch:
+      summary: Update authenticated customer profile (supports Idempotency-Key)
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKeyOptional'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [fullName]
+              properties:
+                fullName:
+                  type: string
+                  minLength: 2
+                  maxLength: 200
+      responses:
+        '200':
+          description: Updated customer profile
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '409':
+          $ref: '#/components/responses/ConflictError'
+  /api/v1/admin/customers:
+    get:
+      summary: Paginated customer directory (ADMIN role only)
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: Paginated list of customers
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+  /api/v1/accounts:
+    get:
+      summary: List financial accounts (customers see only their own accounts)
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Limit'
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [ACTIVE, FROZEN, CLOSED]
+        - name: currencyCode
+          in: query
+          schema:
+            type: string
+            pattern: '^[A-Z]{3}$'
+        - name: customerId
+          in: query
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Paginated financial accounts
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+  /api/v1/accounts/{accountId}:
+    get:
+      summary: Retrieve account details and computed posted/available balances in minor units
+      parameters:
+        - $ref: '#/components/parameters/AccountId'
+      responses:
+        '200':
+          description: Account details and exact integer minor-unit balances (serialized as strings)
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+  /api/v1/accounts/{accountId}/ledger-entries:
+    get:
+      summary: Read-only paginated ledger entries for an account (ownership/RBAC enforced)
+      parameters:
+        - $ref: '#/components/parameters/AccountId'
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Limit'
+        - name: direction
+          in: query
+          schema:
+            type: string
+            enum: [DEBIT, CREDIT]
+      responses:
+        '200':
+          description: Paginated ledger entries
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+  /api/v1/transactions:
+    get:
+      summary: Read-only paginated transaction/journal history (scoped to caller ownership)
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Limit'
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [DRAFT, POSTED, VOIDED, REVERSED]
+        - name: journalType
+          in: query
+          schema:
+            type: string
+            enum: [TRANSFER, DEPOSIT, WITHDRAWAL, FEE, SETTLEMENT, REVERSAL, ADJUSTMENT]
+        - name: accountId
+          in: query
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Paginated transaction journals
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  parameters:
+    AccountId:
+      name: accountId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    Page:
+      name: page
+      in: query
+      schema:
+        type: integer
+        minimum: 1
+        default: 1
+    Limit:
+      name: limit
+      in: query
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 20
+    IdempotencyKeyOptional:
+      name: Idempotency-Key
+      in: header
+      required: false
+      schema:
+        type: string
+        minLength: 8
+        maxLength: 160
+  schemas:
+    ErrorResponse:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message, correlationId]
+          properties:
+            code:
+              type: string
+            message:
+              type: string
+            correlationId:
+              type: string
+            details:
+              type: array
+              items:
+                type: object
+  responses:
+    ValidationError:
+      description: Validation failed
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    UnauthorizedError:
+      description: Missing, invalid, or expired credentials
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    ForbiddenError:
+      description: Insufficient role or resource ownership violation
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    NotFoundError:
+      description: Resource not found
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    ConflictError:
+      description: Uniqueness or idempotency payload conflict
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
