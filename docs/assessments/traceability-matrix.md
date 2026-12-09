@@ -18,23 +18,23 @@
 
 ## Summary Index
 
-| #   | Official Assessment Title             | Integrated AI & Agentic Engineering Extension   | Planned Milestone | Current Status                                         |
-| --- | ------------------------------------- | ----------------------------------------------- | ----------------- | ------------------------------------------------------ |
-| 01  | Financial customer frontend           | AI-assisted user experience                     | Milestone 4       | Not Started (Boundary Ready)                           |
-| 02  | Financial REST APIs                   | LLM-backed APIs and orchestration               | Milestone 1       | Not Started (Boundary Ready)                           |
-| 03  | Double-entry ledger database          | AI-ready data models, embeddings, and retrieval | Milestone 1       | Not Started (Principles Defined)                       |
-| 04  | Financial identity and authorization  | AI security, privacy, and responsible access    | Milestone 1       | Not Started (Trust Boundaries Defined)                 |
-| 05  | Python financial calculations         | Python AI data and knowledge pipelines          | Milestone 2       | Not Started (Boundary Ready)                           |
-| 06  | FastAPI risk analytics                | FastAPI model and retrieval service             | Milestone 2       | Not Started (Boundary Ready)                           |
-| 07  | Transfer consistency engine           | Stateful agentic workflows                      | Milestone 3       | Not Started (Invariants Defined)                       |
-| 08  | Payment and notification integrations | Tool calling and MCP integration                | Milestone 3       | Not Started (Sandbox Rules Defined)                    |
-| 09  | Containerized financial stack         | Containerized AI runtime                        | Milestone 5       | Foundation Started (`docker-compose.yml` DB/Redis)     |
-| 10  | Git and change governance             | Versioned prompts and agent definitions         | Milestone 5       | Foundation Started (Git `main` + Conventional Commits) |
-| 11  | Secure financial CI/CD                | AI CI/CD quality gates                          | Milestone 5       | Foundation Started (`.github/workflows/ci.yml`)        |
-| 12  | Ledger and payment testing            | AI evaluation and regression testing            | Milestone 5       | Not Started (Test Stack Defined)                       |
-| 13  | Financial API contracts               | AI and agent API documentation                  | Milestone 5       | Not Started (Contract Rules Defined)                   |
-| 14  | Secure deployment and recovery        | Production AI observability                     | Milestone 6       | Not Started                                            |
-| 15  | Financial incident simulation         | Agentic incident response                       | Milestone 6       | Not Started                                            |
+| #   | Official Assessment Title             | Integrated AI & Agentic Engineering Extension   | Planned Milestone | Current Status                                                            |
+| --- | ------------------------------------- | ----------------------------------------------- | ----------------- | ------------------------------------------------------------------------- |
+| 01  | Financial customer frontend           | AI-assisted user experience                     | Milestone 4       | Not Started (Boundary Ready)                                              |
+| 02  | Financial REST APIs                   | LLM-backed APIs and orchestration               | Milestone 1       | Not Started (Boundary Ready)                                              |
+| 03  | Double-entry ledger database          | AI-ready data models, embeddings, and retrieval | Milestone 1       | Implemented & Verified (Core DB + AI Data Model; pgvector deferred to M2) |
+| 04  | Financial identity and authorization  | AI security, privacy, and responsible access    | Milestone 1       | Not Started (Trust Boundaries Defined)                                    |
+| 05  | Python financial calculations         | Python AI data and knowledge pipelines          | Milestone 2       | Not Started (Boundary Ready)                                              |
+| 06  | FastAPI risk analytics                | FastAPI model and retrieval service             | Milestone 2       | Not Started (Boundary Ready)                                              |
+| 07  | Transfer consistency engine           | Stateful agentic workflows                      | Milestone 3       | Not Started (Invariants Defined)                                          |
+| 08  | Payment and notification integrations | Tool calling and MCP integration                | Milestone 3       | Not Started (Sandbox Rules Defined)                                       |
+| 09  | Containerized financial stack         | Containerized AI runtime                        | Milestone 5       | Foundation Started (`docker-compose.yml` DB/Redis)                        |
+| 10  | Git and change governance             | Versioned prompts and agent definitions         | Milestone 5       | Foundation Started (Git `main` + Conventional Commits)                    |
+| 11  | Secure financial CI/CD                | AI CI/CD quality gates                          | Milestone 5       | Foundation Started (`.github/workflows/ci.yml`)                           |
+| 12  | Ledger and payment testing            | AI evaluation and regression testing            | Milestone 5       | Not Started (Test Stack Defined)                                          |
+| 13  | Financial API contracts               | AI and agent API documentation                  | Milestone 5       | Not Started (Contract Rules Defined)                                      |
+| 14  | Secure deployment and recovery        | Production AI observability                     | Milestone 6       | Not Started                                                               |
+| 15  | Financial incident simulation         | Agentic incident response                       | Milestone 6       | Not Started                                                               |
 
 ---
 
@@ -101,7 +101,7 @@
 - **Planned Implementation Milestone:** Milestone 1.
 - **Testing & Verification Strategy:** Prisma migration verification, database constraint/trigger tests, double-entry invariant verification tests, and tenant-scoped retrieval query tests.
 - **Required Submission Evidence:** Prisma schema, reproducible SQL migrations, ERD/schema documentation, and passing DB invariant test output.
-- **Current Status:** `Not Started (Integrity Principles Defined in Milestone 0)`.
+- **Current Status:** `Implemented & Verified in Milestone 1 (PostgreSQL 16.16 migration 20261209144503_init_financial_ledger applied from clean DB; 17 integration tests passing against real PostgreSQL covering schema, deferred balanced-journal trigger, immutability, reversals, concurrency, holds, settlements, audit trail, and tenant-scoped AI metadata. Outstanding: pgvector similarity index deferred to Milestone 2 / Assessments 05–06; concurrent overdraft locking belongs to Assessment 07)`.
 
 ---
 

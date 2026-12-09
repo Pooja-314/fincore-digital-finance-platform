@@ -1,9 +1,9 @@
-// FinCore Prisma Schema — Milestone 0 Foundation
+// FinCore — Financial Database Foundation & Double-Entry Ledger (Milestone 1 / Assessment 03)
 //
-// Authoritative financial models (accounts, double-entry ledger journals/entries,
-// transfers, idempotency keys, audit logs, and AI/retrieval metadata) will be
-// introduced in Assessment 03 (Double-entry ledger database) and subsequent milestones.
-// No premature tables or migrations are created in Milestone 0.
+// PostgreSQL is the authoritative system of record.
+// Database-level invariants (deferred balanced-journal constraint trigger, posted-entry
+// immutability, currency matching, and state-machine enforcement) are defined in the
+// versioned SQL migration alongside these Prisma models.
 
 generator client {
   provider = "prisma-client-js"
@@ -12,4 +12,371 @@ generator client {
 datasource db {
   provider = "postgresql"
   url      = env("DATABASE_URL")
+}
+
+// =============================================================================
+// Enums
+// =============================================================================
+
+enum CustomerStatus {
+  ACTIVE
+  SUSPENDED
+  CLOSED
+}
+
+enum AccountType {
+  CUSTOMER_WALLET
+  SYSTEM_TREASURY
+  SYSTEM_FEES
+  SYSTEM_CLEARING
+  SYSTEM_SUSPENSE
+}
+
+enum AccountStatus {
+  ACTIVE
+  FROZEN
+  CLOSED
+}
+
+enum EntryDirection {
+  DEBIT
+  CREDIT
+}
+
+enum JournalType {
+  TRANSFER
+  DEPOSIT
+  WITHDRAWAL
+  FEE
+  SETTLEMENT
+  REVERSAL
+  ADJUSTMENT
+}
+
+enum JournalStatus {
+  DRAFT
+  POSTED
+  VOIDED
+  REVERSED
+}
+
+enum HoldStatus {
+  ACTIVE
+  CAPTURED
+  RELEASED
+  EXPIRED
+}
+
+enum SettlementStatus {
+  PENDING
+  SUBMITTED
+  SETTLED
+  FAILED
+  REVERSED
+}
+
+enum ActorType {
+  CUSTOMER
+  OPERATOR
+  SYSTEM
+  AI_AGENT
+}
+
+enum IdempotencyStatus {
+  IN_PROGRESS
+  COMPLETED
+  FAILED
+}
+
+enum AiSourceType {
+  POLICY_DOC
+  LEDGER_SUMMARY
+  DISPUTE_CASE
+  RUNBOOK
+  FAQ
+}
+
+enum AiAccessScope {
+  PUBLIC_POLICY
+  CUSTOMER_PRIVATE
+  INTERNAL_OPERATIONS
+  RISK_RESTRICTED
+}
+
+enum AiReindexStatus {
+  PENDING
+  INDEXED
+  STALE
+  FAILED
+  ARCHIVED
+}
+
+// =============================================================================
+// A. Customer & Account Foundations
+// =============================================================================
+
+model Currency {
+  code       String   @id @db.Char(3)
+  name       String   @db.VarChar(100)
+  minorUnits Int      @map("minor_units") @db.SmallInt
+  isActive   Boolean  @default(true) @map("is_active")
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt  DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  accounts    FinancialAccount[]
+  entries     LedgerEntry[]
+  holds       AccountHold[]
+  settlements SettlementRecord[]
+
+  @@map("currencies")
+}
+
+model Customer {
+  id                String         @id @default(uuid()) @db.Uuid
+  externalReference String         @unique @map("external_reference") @db.VarChar(100)
+  fullName          String         @map("full_name") @db.VarChar(200)
+  email             String         @unique @db.VarChar(255)
+  status            CustomerStatus @default(ACTIVE)
+  createdAt         DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime       @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  accounts    FinancialAccount[]
+  aiDocuments AiDocument[]
+
+  @@index([status])
+  @@map("customers")
+}
+
+model FinancialAccount {
+  id                   String         @id @default(uuid()) @db.Uuid
+  accountNumber        String         @unique @map("account_number") @db.VarChar(40)
+  customerId           String?        @map("customer_id") @db.Uuid
+  accountType          AccountType    @map("account_type")
+  normalBalance        EntryDirection @map("normal_balance")
+  currencyCode         String         @map("currency_code") @db.Char(3)
+  status               AccountStatus  @default(ACTIVE)
+  allowNegativeBalance Boolean        @default(false) @map("allow_negative_balance")
+  createdAt            DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt            DateTime       @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  customer    Customer?          @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  currency    Currency           @relation(fields: [currencyCode], references: [code], onDelete: Restrict)
+  entries     LedgerEntry[]
+  holds       AccountHold[]
+  settlements SettlementRecord[]
+
+  @@index([customerId])
+  @@index([currencyCode, status])
+  @@index([accountType, currencyCode])
+  @@map("financial_accounts")
+}
+
+// =============================================================================
+// B. Double-Entry Ledger
+// =============================================================================
+
+model LedgerJournal {
+  id                  String        @id @default(uuid()) @db.Uuid
+  referenceId         String        @unique @map("reference_id") @db.VarChar(120)
+  idempotencyKeyId    String?       @unique @map("idempotency_key_id") @db.Uuid
+  journalType         JournalType   @map("journal_type")
+  status              JournalStatus @default(DRAFT)
+  description         String        @db.VarChar(500)
+  reversalOfJournalId String?       @unique @map("reversal_of_journal_id") @db.Uuid
+  postedAt            DateTime?     @map("posted_at") @db.Timestamptz(6)
+  correlationId       String        @map("correlation_id") @db.VarChar(120)
+  metadata            Json          @default("{}") @db.JsonB
+  createdAt           DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt           DateTime      @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  idempotencyKey    IdempotencyKey?    @relation(fields: [idempotencyKeyId], references: [id], onDelete: Restrict)
+  reversalOfJournal LedgerJournal?     @relation("JournalReversal", fields: [reversalOfJournalId], references: [id], onDelete: Restrict)
+  reversedByJournal LedgerJournal?     @relation("JournalReversal")
+  entries           LedgerEntry[]
+  capturedHold      AccountHold?
+  settlements       SettlementRecord[]
+
+  @@index([status, postedAt])
+  @@index([correlationId])
+  @@index([journalType, createdAt])
+  @@map("ledger_journals")
+}
+
+model LedgerEntry {
+  id           String         @id @default(uuid()) @db.Uuid
+  journalId    String         @map("journal_id") @db.Uuid
+  accountId    String         @map("account_id") @db.Uuid
+  direction    EntryDirection
+  amountMinor  BigInt         @map("amount_minor")
+  currencyCode String         @map("currency_code") @db.Char(3)
+  lineNumber   Int            @map("line_number")
+  postedAt     DateTime       @default(now()) @map("posted_at") @db.Timestamptz(6)
+  createdAt    DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  journal  LedgerJournal    @relation(fields: [journalId], references: [id], onDelete: Restrict)
+  account  FinancialAccount @relation(fields: [accountId], references: [id], onDelete: Restrict)
+  currency Currency         @relation(fields: [currencyCode], references: [code], onDelete: Restrict)
+
+  @@unique([journalId, lineNumber])
+  @@index([journalId])
+  @@index([accountId, postedAt])
+  @@index([currencyCode])
+  @@map("ledger_entries")
+}
+
+// =============================================================================
+// C. Holds & Settlements
+// =============================================================================
+
+model AccountHold {
+  id                String     @id @default(uuid()) @db.Uuid
+  accountId         String     @map("account_id") @db.Uuid
+  referenceId       String     @unique @map("reference_id") @db.VarChar(120)
+  amountMinor       BigInt     @map("amount_minor")
+  currencyCode      String     @map("currency_code") @db.Char(3)
+  status            HoldStatus @default(ACTIVE)
+  reason            String     @db.VarChar(255)
+  capturedJournalId String?    @unique @map("captured_journal_id") @db.Uuid
+  expiresAt         DateTime?  @map("expires_at") @db.Timestamptz(6)
+  releasedAt        DateTime?  @map("released_at") @db.Timestamptz(6)
+  capturedAt        DateTime?  @map("captured_at") @db.Timestamptz(6)
+  createdAt         DateTime   @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime   @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  account         FinancialAccount @relation(fields: [accountId], references: [id], onDelete: Restrict)
+  currency        Currency         @relation(fields: [currencyCode], references: [code], onDelete: Restrict)
+  capturedJournal LedgerJournal?   @relation(fields: [capturedJournalId], references: [id], onDelete: Restrict)
+
+  @@index([accountId, status])
+  @@index([expiresAt])
+  @@map("account_holds")
+}
+
+model SettlementRecord {
+  id                  String           @id @default(uuid()) @db.Uuid
+  settlementReference String           @unique @map("settlement_reference") @db.VarChar(120)
+  providerName        String           @map("provider_name") @db.VarChar(80)
+  externalReference   String?          @map("external_reference") @db.VarChar(120)
+  journalId           String?          @map("journal_id") @db.Uuid
+  accountId           String           @map("account_id") @db.Uuid
+  amountMinor         BigInt           @map("amount_minor")
+  currencyCode        String           @map("currency_code") @db.Char(3)
+  status              SettlementStatus @default(PENDING)
+  submittedAt         DateTime?        @map("submitted_at") @db.Timestamptz(6)
+  settledAt           DateTime?        @map("settled_at") @db.Timestamptz(6)
+  failedAt            DateTime?        @map("failed_at") @db.Timestamptz(6)
+  failureReason       String?          @map("failure_reason") @db.VarChar(500)
+  metadata            Json             @default("{}") @db.JsonB
+  createdAt           DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt           DateTime         @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  journal  LedgerJournal?   @relation(fields: [journalId], references: [id], onDelete: Restrict)
+  account  FinancialAccount @relation(fields: [accountId], references: [id], onDelete: Restrict)
+  currency Currency         @relation(fields: [currencyCode], references: [code], onDelete: Restrict)
+
+  @@unique([providerName, externalReference])
+  @@index([status, createdAt])
+  @@index([journalId])
+  @@index([accountId])
+  @@map("settlement_records")
+}
+
+// =============================================================================
+// D. Audit Trail
+// =============================================================================
+
+model AuditEvent {
+  id            String    @id @default(uuid()) @db.Uuid
+  actorId       String?   @map("actor_id") @db.VarChar(120)
+  actorType     ActorType @map("actor_type")
+  action        String    @db.VarChar(120)
+  resourceType  String    @map("resource_type") @db.VarChar(80)
+  resourceId    String    @map("resource_id") @db.VarChar(120)
+  correlationId String    @map("correlation_id") @db.VarChar(120)
+  metadata      Json      @default("{}") @db.JsonB
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([resourceType, resourceId])
+  @@index([correlationId])
+  @@index([actorId, createdAt])
+  @@index([createdAt])
+  @@map("audit_events")
+}
+
+// =============================================================================
+// E. Idempotency & Concurrency Foundations
+// =============================================================================
+
+model IdempotencyKey {
+  id                 String            @id @default(uuid()) @db.Uuid
+  scope              String            @db.VarChar(120)
+  key                String            @db.VarChar(160)
+  requestHash        String            @map("request_hash") @db.Char(64)
+  status             IdempotencyStatus @default(IN_PROGRESS)
+  responseStatusCode Int?              @map("response_status_code")
+  responseBody       Json?             @map("response_body") @db.JsonB
+  lockedUntil        DateTime?         @map("locked_until") @db.Timestamptz(6)
+  expiresAt          DateTime          @map("expires_at") @db.Timestamptz(6)
+  createdAt          DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt          DateTime          @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  journal LedgerJournal?
+
+  @@unique([scope, key])
+  @@index([expiresAt])
+  @@index([status, lockedUntil])
+  @@map("idempotency_keys")
+}
+
+// =============================================================================
+// F. AI-Ready Data Model (Assessment 03 AI Extension)
+// =============================================================================
+
+model AiDocument {
+  id              String          @id @default(uuid()) @db.Uuid
+  sourceType      AiSourceType    @map("source_type")
+  sourceReference String          @map("source_reference") @db.VarChar(200)
+  title           String          @db.VarChar(255)
+  contentVersion  Int             @default(1) @map("content_version")
+  contentHash     String          @map("content_hash") @db.Char(64)
+  accessScope     AiAccessScope   @map("access_scope")
+  ownerCustomerId String?         @map("owner_customer_id") @db.Uuid
+  allowedRoles    String[]        @map("allowed_roles")
+  retentionUntil  DateTime?       @map("retention_until") @db.Timestamptz(6)
+  reindexStatus   AiReindexStatus @default(PENDING) @map("reindex_status")
+  lastIndexedAt   DateTime?       @map("last_indexed_at") @db.Timestamptz(6)
+  createdAt       DateTime        @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime        @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  ownerCustomer Customer?         @relation(fields: [ownerCustomerId], references: [id], onDelete: Restrict)
+  chunks        AiDocumentChunk[]
+
+  @@unique([sourceType, sourceReference, contentVersion])
+  @@index([accessScope, ownerCustomerId])
+  @@index([reindexStatus])
+  @@index([retentionUntil])
+  @@map("ai_documents")
+}
+
+model AiDocumentChunk {
+  id                  String   @id @default(uuid()) @db.Uuid
+  documentId          String   @map("document_id") @db.Uuid
+  chunkIndex          Int      @map("chunk_index")
+  contentText         String   @map("content_text") @db.Text
+  tokenCount          Int      @map("token_count")
+  contentHash         String   @map("content_hash") @db.Char(64)
+  embeddingModel      String?  @map("embedding_model") @db.VarChar(120)
+  embeddingVersion    String?  @map("embedding_version") @db.VarChar(60)
+  embeddingDimensions Int?     @map("embedding_dimensions")
+  embeddingVector     Float[]  @default([]) @map("embedding_vector")
+  metadata            Json     @default("{}") @db.JsonB
+  createdAt           DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt           DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  document AiDocument @relation(fields: [documentId], references: [id], onDelete: Cascade)
+
+  @@unique([documentId, chunkIndex])
+  @@index([documentId])
+  @@index([embeddingModel, embeddingVersion])
+  @@map("ai_document_chunks")
 }
