@@ -1206,6 +1206,171 @@ describe('FinCore Milestone 1 — PostgreSQL Financial Schema & Double-Entry Led
         }),
       ).rejects.toThrow();
     });
+
+    it('rejects account currency change when an active or RELEASED account hold exists', async () => {
+      const { walletBId } = await seedBaseFixtures();
+
+      const hold = await prisma.accountHold.create({
+        data: {
+          accountId: walletBId,
+          referenceId: 'HOLD-CURR-LOCK-001',
+          amountMinor: 1500n,
+          currencyCode: 'USD',
+          status: 'ACTIVE',
+          reason: 'Verify currency lock on active hold',
+        },
+      });
+
+      await expect(
+        prisma.financialAccount.update({
+          where: { id: walletBId },
+          data: { currencyCode: 'JPY' },
+        }),
+      ).rejects.toThrow(/account holds exist/);
+
+      await prisma.accountHold.update({
+        where: { id: hold.id },
+        data: { status: 'RELEASED', releasedAt: new Date() },
+      });
+
+      // Historical RELEASED hold must still prevent currency mutation (both Prisma and direct SQL)
+      await expect(
+        prisma.financialAccount.update({
+          where: { id: walletBId },
+          data: { currencyCode: 'JPY' },
+        }),
+      ).rejects.toThrow(/account holds exist/);
+
+      await expect(
+        prisma.$executeRaw`
+          UPDATE financial_accounts SET currency_code = 'JPY' WHERE id = ${walletBId}::uuid
+        `,
+      ).rejects.toThrow(/account holds exist/);
+    });
+
+    it('rejects account currency change when a PENDING or FAILED settlement record exists', async () => {
+      const { walletBId } = await seedBaseFixtures();
+
+      const settlement = await prisma.settlementRecord.create({
+        data: {
+          settlementReference: 'SET-CURR-LOCK-001',
+          providerName: 'sandbox_ach',
+          externalReference: 'ACH-LOCK-001',
+          accountId: walletBId,
+          amountMinor: 2000n,
+          currencyCode: 'USD',
+          status: 'PENDING',
+        },
+      });
+
+      await expect(
+        prisma.financialAccount.update({
+          where: { id: walletBId },
+          data: { currencyCode: 'JPY' },
+        }),
+      ).rejects.toThrow(/settlement records exist/);
+
+      await prisma.settlementRecord.update({
+        where: { id: settlement.id },
+        data: { status: 'FAILED', failedAt: new Date(), failureReason: 'Simulated sandbox reject' },
+      });
+
+      // Historical FAILED settlement must still prevent currency mutation (both Prisma and direct SQL)
+      await expect(
+        prisma.financialAccount.update({
+          where: { id: walletBId },
+          data: { currencyCode: 'JPY' },
+        }),
+      ).rejects.toThrow(/settlement records exist/);
+
+      await expect(
+        prisma.$executeRaw`
+          UPDATE financial_accounts SET currency_code = 'JPY' WHERE id = ${walletBId}::uuid
+        `,
+      ).rejects.toThrow(/settlement records exist/);
+    });
+
+    it('rejects hold creation with mismatched account currency', async () => {
+      const { walletAId } = await seedBaseFixtures();
+
+      await expect(
+        prisma.accountHold.create({
+          data: {
+            accountId: walletAId,
+            referenceId: 'HOLD-BAD-CURR-001',
+            amountMinor: 1000n,
+            currencyCode: 'JPY',
+            status: 'ACTIVE',
+            reason: 'JPY hold against USD account',
+          },
+        }),
+      ).rejects.toThrow(/does not match account/);
+    });
+
+    it('rejects settlement creation with mismatched account currency', async () => {
+      const { walletAId } = await seedBaseFixtures();
+
+      await expect(
+        prisma.settlementRecord.create({
+          data: {
+            settlementReference: 'SET-BAD-CURR-001',
+            providerName: 'sandbox_ach',
+            externalReference: 'ACH-BAD-CURR-001',
+            accountId: walletAId,
+            amountMinor: 1000n,
+            currencyCode: 'JPY',
+            status: 'PENDING',
+          },
+        }),
+      ).rejects.toThrow(/does not match account/);
+    });
+
+    it('serializes concurrent account currency update against hold creation via FOR SHARE row locking', async () => {
+      const { walletBId } = await seedBaseFixtures();
+
+      let signalHoldInserted!: () => void;
+      const holdInserted = new Promise<void>((resolve) => {
+        signalHoldInserted = resolve;
+      });
+
+      const txHold = prisma.$transaction(async (tx) => {
+        await tx.accountHold.create({
+          data: {
+            accountId: walletBId,
+            referenceId: 'HOLD-RACE-001',
+            amountMinor: 500n,
+            currencyCode: 'USD',
+            status: 'ACTIVE',
+            reason: 'Concurrent race test hold',
+          },
+        });
+        // Hold FOR SHARE lock on financial_accounts.id while concurrent currency UPDATE attempts to run
+        signalHoldInserted();
+        await tx.$executeRaw`SELECT pg_sleep(0.2)`;
+      });
+
+      const txCurrencyUpdate = (async () => {
+        await holdInserted;
+        await prisma.financialAccount.update({
+          where: { id: walletBId },
+          data: { currencyCode: 'JPY' },
+        });
+      })();
+
+      const [holdResult, updateResult] = await Promise.allSettled([txHold, txCurrencyUpdate]);
+
+      expect(holdResult.status).toBe('fulfilled');
+      expect(updateResult.status).toBe('rejected');
+      if (updateResult.status === 'rejected') {
+        expect(String(updateResult.reason)).toMatch(/account holds exist/);
+      }
+
+      const finalAccount = await prisma.financialAccount.findUniqueOrThrow({
+        where: { id: walletBId },
+      });
+      expect(finalAccount.currencyCode).toBe('USD');
+      expect(await prisma.accountHold.count({ where: { accountId: walletBId } })).toBe(1);
+    });
   });
 
   describe('5. Audit trail immutability', () => {
