@@ -333,7 +333,7 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
   /api/v1/transfers/{transferId}/reverse:
     post:
-      summary: Atomically reverse a COMPLETED transfer via compensating reversal journal (ADMIN only)
+      summary: Atomically reverse a COMPLETED transfer via compensating reversal journal (ADMIN only; verifies recipient available balance)
       parameters:
         - name: transferId
           in: path
@@ -341,6 +341,7 @@ paths:
           schema:
             type: string
             format: uuid
+        - $ref: '#/components/parameters/IdempotencyKeyOptional'
       requestBody:
         required: true
         content:
@@ -356,7 +357,7 @@ paths:
                   maxLength: 300
       responses:
         '200':
-          description: Transfer reversed atomically
+          description: Transfer reversed atomically (or replayed with X-Idempotency-Replayed header)
         '401':
           $ref: '#/components/responses/UnauthorizedError'
         '403':
@@ -365,6 +366,12 @@ paths:
           $ref: '#/components/responses/NotFoundError'
         '409':
           $ref: '#/components/responses/ConflictError'
+        '422':
+          description: Recipient account has insufficient available balance (INSUFFICIENT_REVERSAL_FUNDS)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
 components:
   securitySchemes:
     BearerAuth:

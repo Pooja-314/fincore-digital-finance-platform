@@ -545,4 +545,205 @@ describe('FinCore Milestone 3 — Transfer Consistency Engine (Assessment 07)', 
       .send({ reason: 'Duplicate reversal attempt' })
       .expect(409);
   });
+
+  it('rejects reversal when recipient has spent transferred funds and leaves original transfer, journal, and balances untouched', async () => {
+    const { alice, bob, adminToken, aliceUsdId, bobUsdId, treasuryId } =
+      await setupTransferFixtures();
+
+    const created = await request(app)
+      .post('/api/v1/transfers')
+      .set('Authorization', `Bearer ${alice.tokens.accessToken}`)
+      .set('Idempotency-Key', 'trf-spent-rev-0001')
+      .send({
+        sourceAccountId: aliceUsdId,
+        destinationAccountId: bobUsdId,
+        amountMinor: '4000',
+        currencyCode: 'USD',
+        description: 'Transfer before recipient spends funds',
+      })
+      .expect(201);
+    const transfer = (created.body as TransferResponseBody).data.transfer;
+
+    // Recipient (Bob) spends $25.00 of the $40.00 -> only $15.00 remains
+    await request(app)
+      .post('/api/v1/transfers')
+      .set('Authorization', `Bearer ${bob.tokens.accessToken}`)
+      .set('Idempotency-Key', 'trf-bob-spends-0001')
+      .send({
+        sourceAccountId: bobUsdId,
+        destinationAccountId: treasuryId,
+        amountMinor: '2500',
+        currencyCode: 'USD',
+        description: 'Bob spends funds',
+      })
+      .expect(201);
+
+    const journalCountBefore = await prisma.ledgerJournal.count();
+    const entryCountBefore = await prisma.ledgerEntry.count();
+
+    const revRes = await request(app)
+      .post(`/api/v1/transfers/${transfer.id}/reverse`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ reason: 'Dispute reversal after spend' })
+      .expect(422);
+
+    expect((revRes.body as { error: { code: string } }).error.code).toBe(
+      'INSUFFICIENT_REVERSAL_FUNDS',
+    );
+
+    // Original transfer stays COMPLETED, original journal stays POSTED, zero reversal rows created, balances unchanged
+    const transferAfter = await prisma.transfer.findUniqueOrThrow({ where: { id: transfer.id } });
+    expect(transferAfter.status).toBe('COMPLETED');
+    expect(transferAfter.reversalJournalId).toBeNull();
+
+    const origJournalAfter = await prisma.ledgerJournal.findUniqueOrThrow({
+      where: { id: transfer.journalId },
+    });
+    expect(origJournalAfter.status).toBe('POSTED');
+    expect(await prisma.ledgerJournal.count()).toBe(journalCountBefore);
+    expect(await prisma.ledgerEntry.count()).toBe(entryCountBefore);
+    expect((await getAccountBalances(prisma, aliceUsdId)).ledgerBalanceMinor).toBe(6000n);
+    expect((await getAccountBalances(prisma, bobUsdId)).ledgerBalanceMinor).toBe(1500n);
+  });
+
+  it('rejects reversal when active holds reduce recipient available balance below reversal amount', async () => {
+    const { alice, adminToken, aliceUsdId, bobUsdId } = await setupTransferFixtures();
+
+    const created = await request(app)
+      .post('/api/v1/transfers')
+      .set('Authorization', `Bearer ${alice.tokens.accessToken}`)
+      .set('Idempotency-Key', 'trf-hold-rev-0001')
+      .send({
+        sourceAccountId: aliceUsdId,
+        destinationAccountId: bobUsdId,
+        amountMinor: '5000',
+        currencyCode: 'USD',
+        description: 'Transfer before active hold on recipient',
+      })
+      .expect(201);
+    const transfer = (created.body as TransferResponseBody).data.transfer;
+
+    // Active $20.00 hold on Bob's $50.00 wallet -> $30.00 available (< $50.00 reversal)
+    await prisma.accountHold.create({
+      data: {
+        accountId: bobUsdId,
+        referenceId: 'HOLD-BOB-20',
+        amountMinor: 2000n,
+        currencyCode: 'USD',
+        status: 'ACTIVE',
+        reason: 'Pending card auth on recipient',
+      },
+    });
+
+    const journalCountBefore = await prisma.ledgerJournal.count();
+
+    const revRes = await request(app)
+      .post(`/api/v1/transfers/${transfer.id}/reverse`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ reason: 'Reversal blocked by active hold' })
+      .expect(422);
+
+    expect((revRes.body as { error: { code: string } }).error.code).toBe(
+      'INSUFFICIENT_REVERSAL_FUNDS',
+    );
+
+    const transferAfter = await prisma.transfer.findUniqueOrThrow({ where: { id: transfer.id } });
+    expect(transferAfter.status).toBe('COMPLETED');
+    const origJournalAfter = await prisma.ledgerJournal.findUniqueOrThrow({
+      where: { id: transfer.journalId },
+    });
+    expect(origJournalAfter.status).toBe('POSTED');
+    expect(await prisma.ledgerJournal.count()).toBe(journalCountBefore);
+    expect((await getAccountBalances(prisma, aliceUsdId)).ledgerBalanceMinor).toBe(5000n);
+    expect((await getAccountBalances(prisma, bobUsdId)).ledgerBalanceMinor).toBe(5000n);
+  });
+
+  it('prevents concurrent duplicate reversal attempts from creating two compensating journals', async () => {
+    const { alice, adminToken, aliceUsdId, bobUsdId } = await setupTransferFixtures();
+
+    const created = await request(app)
+      .post('/api/v1/transfers')
+      .set('Authorization', `Bearer ${alice.tokens.accessToken}`)
+      .set('Idempotency-Key', 'trf-conc-rev-0001')
+      .send({
+        sourceAccountId: aliceUsdId,
+        destinationAccountId: bobUsdId,
+        amountMinor: '3000',
+        currencyCode: 'USD',
+        description: 'Transfer for concurrent reversal test',
+      })
+      .expect(201);
+    const transfer = (created.body as TransferResponseBody).data.transfer;
+
+    const responses = await Promise.all(
+      Array.from({ length: 3 }, (_, idx) =>
+        request(app)
+          .post(`/api/v1/transfers/${transfer.id}/reverse`)
+          .set('Authorization', `Bearer ${adminToken}`)
+          .send({ reason: `Concurrent reversal ${String(idx + 1)}` }),
+      ),
+    );
+
+    const succeeded = responses.filter((r) => r.status === 200);
+    const conflicts = responses.filter((r) => r.status === 409);
+
+    expect(succeeded).toHaveLength(1);
+    expect(conflicts).toHaveLength(2);
+
+    const reversalJournals = await prisma.ledgerJournal.findMany({
+      where: { reversalOfJournalId: transfer.journalId },
+    });
+    expect(reversalJournals).toHaveLength(1);
+    expect((await getAccountBalances(prisma, aliceUsdId)).ledgerBalanceMinor).toBe(10000n);
+    expect((await getAccountBalances(prisma, bobUsdId)).ledgerBalanceMinor).toBe(0n);
+  });
+
+  it('supports transactional idempotency on reversal (replays matching request, rejects conflicting reason with 409)', async () => {
+    const { alice, adminToken, aliceUsdId, bobUsdId } = await setupTransferFixtures();
+
+    const created = await request(app)
+      .post('/api/v1/transfers')
+      .set('Authorization', `Bearer ${alice.tokens.accessToken}`)
+      .set('Idempotency-Key', 'trf-idem-rev-src-0001')
+      .send({
+        sourceAccountId: aliceUsdId,
+        destinationAccountId: bobUsdId,
+        amountMinor: '2000',
+        currencyCode: 'USD',
+        description: 'Transfer for idempotent reversal test',
+      })
+      .expect(201);
+    const transferId = (created.body as TransferResponseBody).data.transfer.id;
+    const revIdemKey = 'rev-idem-key-0001';
+
+    const first = await request(app)
+      .post(`/api/v1/transfers/${transferId}/reverse`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .set('Idempotency-Key', revIdemKey)
+      .send({ reason: 'Approved chargeback reversal' })
+      .expect(200);
+
+    const replay = await request(app)
+      .post(`/api/v1/transfers/${transferId}/reverse`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .set('Idempotency-Key', revIdemKey)
+      .send({ reason: 'Approved chargeback reversal' })
+      .expect(200);
+
+    expect(replay.headers['x-idempotency-replayed']).toBe('true');
+    expect((replay.body as TransferResponseBody).data.transfer.reversalJournalId).toBe(
+      (first.body as TransferResponseBody).data.transfer.reversalJournalId,
+    );
+
+    // Conflicting reason with the same Idempotency-Key -> 409 IDEMPOTENCY_CONFLICT
+    const conflict = await request(app)
+      .post(`/api/v1/transfers/${transferId}/reverse`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .set('Idempotency-Key', revIdemKey)
+      .send({ reason: 'Different reversal reason' })
+      .expect(409);
+
+    expect((conflict.body as { error: { code: string } }).error.code).toBe('IDEMPOTENCY_CONFLICT');
+    expect(await prisma.ledgerJournal.count({ where: { journalType: 'REVERSAL' } })).toBe(1);
+  });
 });

@@ -87,14 +87,28 @@ export function createTransfersRouter(prisma: PrismaClient, config: BackendConfi
       const { transferId } = transferIdParamSchema.parse(req.params);
       const { reason } = reverseTransferSchema.parse(req.body);
 
-      const body = await reverseTransfer(prisma, {
+      const rawIdemKey = req.header('idempotency-key');
+      let idempotencyKey: string | undefined;
+      if (rawIdemKey !== undefined) {
+        const trimmed = rawIdemKey.trim();
+        if (trimmed.length < 8 || trimmed.length > 160) {
+          throw new ValidationError('Idempotency-Key header must be between 8 and 160 characters');
+        }
+        idempotencyKey = trimmed;
+      }
+
+      const result = await reverseTransfer(prisma, {
         auth,
         transferId,
         reason,
         correlationId: req.correlationId,
+        idempotencyKey,
       });
 
-      res.status(200).json(body);
+      if (result.replayed) {
+        res.setHeader('X-Idempotency-Replayed', 'true');
+      }
+      res.status(200).json(result.body);
     }),
   );
 

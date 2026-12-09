@@ -26,13 +26,19 @@ All transfer steps execute inside a **single PostgreSQL ACID transaction**:
 - `COMPLETED → REVERSED` (requires `reversal_journal_id` linked to a `POSTED` reversal journal)
 - `FAILED` and `REVERSED` are terminal; core financial columns (`source_account_id`, `destination_account_id`, `amount_minor`, `currency_code`, `journal_id`, `idempotency_key_id`) are immutable.
 
+### Reversal Balance Policy & Transactional Idempotency (`POST /api/v1/transfers/:transferId/reverse`)
+
+- **Account Locking & Balance Check:** Locks the `transfers` row (`FOR UPDATE`), locks both accounts in deterministic UUID order (`ORDER BY id ASC FOR UPDATE`), and computes the recipient account's authoritative available balance (`ledgerBalanceMinor - activeHoldsMinor`) inside the transaction.
+- **Overdraft Prevention on Reversal:** If `destination.allow_negative_balance` is `false` and `availableBalanceMinor < amountMinor` (e.g., recipient spent funds or has active holds), the reversal is rejected with `422 INSUFFICIENT_REVERSAL_FUNDS` and the entire transaction rolls back cleanly (original transfer remains `COMPLETED`, original journal remains `POSTED`, zero reversal entries created). Accounts with explicit `allow_negative_balance = true` preserve that policy.
+- **Transactional Reversal Idempotency:** When an `Idempotency-Key` header is supplied, it is scoped to `user:<adminId>:POST:/api/v1/transfers/<transferId>/reverse`, hashes `{ transferId, reason }`, persists atomically inside the reversal transaction, replays `200` (`X-Idempotency-Replayed: true`) on matching retries, and returns `409 IDEMPOTENCY_CONFLICT` on conflicting payloads.
+
 ### Error Codes
 
 - `400 VALIDATION_ERROR`: missing/invalid `Idempotency-Key`, invalid UUID, non-positive or decimal `amountMinor`, same source & destination.
 - `403 FORBIDDEN`: caller does not own source account or lacks `ADMIN` role for reversal.
 - `404 NOT_FOUND`: source, destination, or transfer not found.
 - `409 IDEMPOTENCY_CONFLICT` / `TRANSFER_ALREADY_REVERSED`.
-- `422 INSUFFICIENT_FUNDS` / `CURRENCY_MISMATCH` / `ACCOUNT_NOT_ACTIVE`.
+- `422 INSUFFICIENT_FUNDS` / `INSUFFICIENT_REVERSAL_FUNDS` / `CURRENCY_MISMATCH` / `ACCOUNT_NOT_ACTIVE`.
 
 ---
 

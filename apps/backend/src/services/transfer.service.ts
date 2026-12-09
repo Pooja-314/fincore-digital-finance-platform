@@ -319,6 +319,15 @@ export async function executeTransfer(
  * Reverses a COMPLETED transfer atomically by posting a compensating REVERSAL journal
  * (never modifying historical posted entries) and transitioning both journal and transfer
  * to REVERSED inside a single PostgreSQL transaction.
+ *
+ * Reversal Balance Policy:
+ * - Locks both accounts in deterministic ID order (ORDER BY id ASC FOR UPDATE).
+ * - Recalculates the recipient (destination) account's authoritative available balance
+ *   inside the transaction (ledger balance minus active holds).
+ * - If destination.allow_negative_balance is false and availableBalanceMinor < amountMinor,
+ *   rejects the reversal with 422 INSUFFICIENT_REVERSAL_FUNDS and rolls back cleanly.
+ * - If an optional `idempotencyKey` is provided, claims/replays/conflicts transactionally
+ *   inside the same database transaction scoped to the authenticated admin and transfer.
  */
 export async function reverseTransfer(
   prisma: PrismaClient,
@@ -327,9 +336,75 @@ export async function reverseTransfer(
     transferId: string;
     reason: string;
     correlationId: string;
+    idempotencyKey?: string | undefined;
   },
-): Promise<TransferResponseBody> {
+): Promise<{ body: TransferResponseBody; replayed: boolean }> {
+  const scope =
+    `user:${input.auth.userId}:POST:/api/v1/transfers/${input.transferId}/reverse`.slice(0, 120);
+  const requestHash = hashRequestPayload({
+    transferId: input.transferId,
+    reason: input.reason,
+  });
+
   return prisma.$transaction(async (tx) => {
+    let idempotencyKeyId: string | undefined;
+
+    if (input.idempotencyKey !== undefined) {
+      const now = new Date();
+      const expiresAt = new Date(now.getTime() + IDEMPOTENCY_TTL_MS);
+      const newIdemId = randomUUID();
+
+      const inserted = await tx.$queryRaw<{ id: string }[]>`
+        INSERT INTO idempotency_keys (
+          id, scope, key, request_hash, status, locked_until, expires_at, created_at, updated_at
+        )
+        VALUES (
+          ${newIdemId}::uuid,
+          ${scope},
+          ${input.idempotencyKey},
+          ${requestHash},
+          'IN_PROGRESS'::"IdempotencyStatus",
+          NULL,
+          ${expiresAt},
+          ${now},
+          ${now}
+        )
+        ON CONFLICT (scope, key) DO NOTHING
+        RETURNING id
+      `;
+
+      if (inserted.length === 0) {
+        const existingRows = await tx.$queryRaw<ExistingIdempotencyRow[]>`
+          SELECT id, request_hash, status, response_status_code, response_body
+          FROM idempotency_keys
+          WHERE scope = ${scope} AND key = ${input.idempotencyKey}
+          FOR SHARE
+        `;
+        const existingIdem = existingRows[0];
+        if (!existingIdem) {
+          throw new ConflictError('Idempotency conflict detected', 'IDEMPOTENCY_CONFLICT');
+        }
+        if (existingIdem.request_hash !== requestHash) {
+          throw new ConflictError(
+            'Idempotency-Key was already used with a different reversal payload',
+            'IDEMPOTENCY_CONFLICT',
+          );
+        }
+        if (existingIdem.status === 'COMPLETED' && existingIdem.response_status_code !== null) {
+          return {
+            body: existingIdem.response_body as unknown as TransferResponseBody,
+            replayed: true,
+          };
+        }
+        throw new ConflictError(
+          'A reversal with this Idempotency-Key is currently in progress',
+          'IDEMPOTENCY_IN_PROGRESS',
+        );
+      }
+
+      idempotencyKeyId = inserted[0]?.id ?? newIdemId;
+    }
+
     const rows = await tx.$queryRaw<
       {
         id: string;
@@ -365,18 +440,39 @@ export async function reverseTransfer(
       );
     }
 
-    // Lock both accounts in deterministic order before posting compensating reversal entries
+    // Lock both accounts in deterministic order before checking balance & posting reversal
     const [firstId, secondId] =
       existing.source_account_id < existing.destination_account_id
         ? [existing.source_account_id, existing.destination_account_id]
         : [existing.destination_account_id, existing.source_account_id];
 
-    await tx.$queryRaw`
-      SELECT id FROM financial_accounts
+    const lockedAccounts = await tx.$queryRaw<
+      { id: string; status: 'ACTIVE' | 'FROZEN' | 'CLOSED'; allow_negative_balance: boolean }[]
+    >`
+      SELECT id, status, allow_negative_balance
+      FROM financial_accounts
       WHERE id IN (${firstId}::uuid, ${secondId}::uuid)
       ORDER BY id ASC
       FOR UPDATE
     `;
+
+    const destinationAccount = lockedAccounts.find((a) => a.id === existing.destination_account_id);
+    if (!destinationAccount) {
+      throw new NotFoundError('Recipient financial account not found');
+    }
+
+    // Authoritative available-balance verification on the recipient account inside the lock
+    const destBalances = await getAccountBalances(tx, destinationAccount.id);
+    if (
+      !destinationAccount.allow_negative_balance &&
+      destBalances.availableBalanceMinor < existing.amount_minor
+    ) {
+      throw new AppError(
+        422,
+        'INSUFFICIENT_REVERSAL_FUNDS',
+        'Recipient account has insufficient available balance to cover transfer reversal',
+      );
+    }
 
     const reversalPosted = await postLedgerJournalInTx(tx, {
       referenceId: `REV-${existing.reference_id}`,
@@ -384,6 +480,7 @@ export async function reverseTransfer(
       reversalOfJournalId: existing.journal_id,
       description: `Reversal of ${existing.reference_id}: ${input.reason}`,
       correlationId: input.correlationId,
+      ...(idempotencyKeyId !== undefined ? { idempotencyKeyId } : {}),
       entries: [
         {
           accountId: existing.destination_account_id,
@@ -424,7 +521,7 @@ export async function reverseTransfer(
       },
     });
 
-    return {
+    const responseBody: TransferResponseBody = {
       data: {
         transfer: {
           id: updated.id,
@@ -442,5 +539,18 @@ export async function reverseTransfer(
         },
       },
     };
+
+    if (idempotencyKeyId !== undefined) {
+      await tx.idempotencyKey.update({
+        where: { id: idempotencyKeyId },
+        data: {
+          status: 'COMPLETED',
+          responseStatusCode: 200,
+          responseBody: responseBody as unknown as Prisma.InputJsonValue,
+        },
+      });
+    }
+
+    return { body: responseBody, replayed: false };
   });
 }
