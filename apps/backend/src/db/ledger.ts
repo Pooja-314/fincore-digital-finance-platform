@@ -26,10 +26,15 @@ export interface PostJournalInput {
 /**
  * Controlled atomic journal-posting helper.
  *
- * Inserts the journal and all ledger entries inside a single PostgreSQL ACID
- * transaction. Database-level CHECK constraints, BEFORE INSERT triggers, and
- * DEFERRABLE INITIALLY DEFERRED constraint triggers enforce currency matching,
- * minimum entry count (>= 2), and per-currency debit == credit balance at COMMIT.
+ * Enforces the strict DRAFT -> insert entries -> POSTED lifecycle inside a single
+ * PostgreSQL ACID transaction:
+ *   1. Creates the journal in DRAFT status.
+ *   2. Inserts all ledger entries while the journal is DRAFT (validated by BEFORE INSERT trigger).
+ *   3. Transitions the journal from DRAFT to POSTED with postedAt.
+ *   4. At COMMIT, DEFERRABLE INITIALLY DEFERRED constraint triggers verify >= 2 entries
+ *      and per-currency SUM(DEBIT) == SUM(CREDIT).
+ *   5. Once POSTED (or REVERSED), all subsequent INSERT, UPDATE, and DELETE operations
+ *      on that journal's entries are rejected at the database layer.
  */
 export async function postLedgerJournal(
   prisma: PrismaClient,
@@ -37,14 +42,15 @@ export async function postLedgerJournal(
 ): Promise<{ journalId: string; entryCount: number }> {
   return prisma.$transaction(async (tx) => {
     const now = new Date();
+
+    // Step 1: Create journal in DRAFT status
     const journal = await tx.ledgerJournal.create({
       data: {
         referenceId: input.referenceId,
         journalType: input.journalType,
-        status: 'POSTED',
+        status: 'DRAFT',
         description: input.description,
         correlationId: input.correlationId,
-        postedAt: now,
         ...(input.idempotencyKeyId !== undefined
           ? { idempotencyKeyId: input.idempotencyKeyId }
           : {}),
@@ -55,6 +61,7 @@ export async function postLedgerJournal(
       },
     });
 
+    // Step 2: Insert all ledger entries while journal is DRAFT
     await tx.ledgerEntry.createMany({
       data: input.entries.map((entry, idx) => ({
         journalId: journal.id,
@@ -67,6 +74,17 @@ export async function postLedgerJournal(
       })),
     });
 
+    // Step 3: Transition journal from DRAFT to POSTED (validated by deferred constraint trigger at COMMIT)
+    await tx.ledgerJournal.update({
+      where: { id: journal.id },
+      data: {
+        status: 'POSTED',
+        postedAt: now,
+      },
+    });
+
+    // If this is a reversal journal, transition the original journal POSTED -> REVERSED
+    // without touching any of the original journal's posted entries.
     if (input.reversalOfJournalId !== undefined) {
       await tx.ledgerJournal.update({
         where: { id: input.reversalOfJournalId },

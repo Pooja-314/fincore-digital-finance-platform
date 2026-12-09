@@ -451,6 +451,190 @@ describe('FinCore Milestone 1 — PostgreSQL Financial Schema & Double-Entry Led
         }),
       ).rejects.toThrow();
     });
+
+    it('blocks direct SQL INSERT into an already-POSTED journal (even a balanced pair)', async () => {
+      const { treasuryUsdId, walletAId } = await seedBaseFixtures();
+
+      const { journalId } = await postLedgerJournal(prisma, {
+        referenceId: 'JRN-DIRECT-SQL-INS',
+        journalType: 'DEPOSIT',
+        description: 'Posted journal protected against later inserts',
+        correlationId: 'corr-direct-sql-ins',
+        entries: [
+          { accountId: treasuryUsdId, direction: 'DEBIT', amountMinor: 2000n, currencyCode: 'USD' },
+          { accountId: walletAId, direction: 'CREDIT', amountMinor: 2000n, currencyCode: 'USD' },
+        ],
+      });
+
+      // Even a balanced pair inserted via direct SQL into a POSTED journal must be rejected
+      await expect(
+        prisma.$transaction(async (tx) => {
+          await tx.$executeRaw`
+            INSERT INTO ledger_entries (id, journal_id, account_id, direction, amount_minor, currency_code, line_number)
+            VALUES (
+              '00000000-0000-4000-8000-000000000101'::uuid,
+              ${journalId}::uuid,
+              ${treasuryUsdId}::uuid,
+              'DEBIT'::"EntryDirection",
+              500,
+              'USD',
+              3
+            ), (
+              '00000000-0000-4000-8000-000000000102'::uuid,
+              ${journalId}::uuid,
+              ${walletAId}::uuid,
+              'CREDIT'::"EntryDirection",
+              500,
+              'USD',
+              4
+            )
+          `;
+        }),
+      ).rejects.toThrow(/entries may only be inserted while journal is DRAFT/);
+
+      const count = await prisma.ledgerEntry.count({ where: { journalId } });
+      expect(count).toBe(2);
+    });
+
+    it('blocks direct SQL UPDATE and DELETE on entries of POSTED and REVERSED journals', async () => {
+      const { treasuryUsdId, walletAId } = await seedBaseFixtures();
+
+      const posted = await postLedgerJournal(prisma, {
+        referenceId: 'JRN-SQL-IMMUT-POSTED',
+        journalType: 'DEPOSIT',
+        description: 'Posted journal for direct SQL immutability check',
+        correlationId: 'corr-sql-immut-1',
+        entries: [
+          { accountId: treasuryUsdId, direction: 'DEBIT', amountMinor: 3000n, currencyCode: 'USD' },
+          { accountId: walletAId, direction: 'CREDIT', amountMinor: 3000n, currencyCode: 'USD' },
+        ],
+      });
+
+      const postedEntry = await prisma.ledgerEntry.findFirstOrThrow({
+        where: { journalId: posted.journalId },
+      });
+
+      await expect(
+        prisma.$executeRaw`
+          UPDATE ledger_entries SET amount_minor = 9999 WHERE id = ${postedEntry.id}::uuid
+        `,
+      ).rejects.toThrow(/immutable/);
+
+      await expect(
+        prisma.$executeRaw`
+          DELETE FROM ledger_entries WHERE id = ${postedEntry.id}::uuid
+        `,
+      ).rejects.toThrow(/immutable/);
+
+      // Reverse the journal so its status becomes REVERSED, then verify direct SQL still cannot mutate/delete
+      await postLedgerJournal(prisma, {
+        referenceId: 'JRN-SQL-IMMUT-REV',
+        journalType: 'REVERSAL',
+        description: 'Reverse journal to verify REVERSED immutability',
+        correlationId: 'corr-sql-immut-2',
+        reversalOfJournalId: posted.journalId,
+        entries: [
+          { accountId: walletAId, direction: 'DEBIT', amountMinor: 3000n, currencyCode: 'USD' },
+          {
+            accountId: treasuryUsdId,
+            direction: 'CREDIT',
+            amountMinor: 3000n,
+            currencyCode: 'USD',
+          },
+        ],
+      });
+
+      await expect(
+        prisma.$executeRaw`
+          UPDATE ledger_entries SET amount_minor = 1 WHERE id = ${postedEntry.id}::uuid
+        `,
+      ).rejects.toThrow(/immutable/);
+
+      await expect(
+        prisma.$executeRaw`
+          DELETE FROM ledger_entries WHERE id = ${postedEntry.id}::uuid
+        `,
+      ).rejects.toThrow(/immutable/);
+    });
+
+    it('balances multiple currencies independently within a single journal and rejects partial currency imbalance', async () => {
+      const { customerAId, treasuryUsdId, treasuryJpyId, walletAId } = await seedBaseFixtures();
+
+      const walletJpy = await prisma.financialAccount.create({
+        data: {
+          accountNumber: 'WAL-JPY-0001',
+          customerId: customerAId,
+          accountType: 'CUSTOMER_WALLET',
+          normalBalance: 'CREDIT',
+          currencyCode: 'JPY',
+        },
+      });
+
+      // Valid multi-currency journal: USD (5000 == 5000) AND JPY (750000 == 750000)
+      const validMulti = await postLedgerJournal(prisma, {
+        referenceId: 'JRN-MULTI-CURR-OK',
+        journalType: 'SETTLEMENT',
+        description: 'Balanced USD + JPY multi-currency settlement journal',
+        correlationId: 'corr-multi-ok',
+        entries: [
+          { accountId: treasuryUsdId, direction: 'DEBIT', amountMinor: 5000n, currencyCode: 'USD' },
+          { accountId: walletAId, direction: 'CREDIT', amountMinor: 5000n, currencyCode: 'USD' },
+          {
+            accountId: treasuryJpyId,
+            direction: 'DEBIT',
+            amountMinor: 750000n,
+            currencyCode: 'JPY',
+          },
+          {
+            accountId: walletJpy.id,
+            direction: 'CREDIT',
+            amountMinor: 750000n,
+            currencyCode: 'JPY',
+          },
+        ],
+      });
+      expect(validMulti.entryCount).toBe(4);
+
+      const usdBalance = await getAccountBalances(prisma, walletAId);
+      const jpyBalance = await getAccountBalances(prisma, walletJpy.id);
+      expect(usdBalance.ledgerBalanceMinor).toBe(5000n);
+      expect(jpyBalance.ledgerBalanceMinor).toBe(750000n);
+
+      // Invalid multi-currency journal: USD balanced (1000 == 1000), JPY unbalanced (1000 <> 999)
+      await expect(
+        postLedgerJournal(prisma, {
+          referenceId: 'JRN-MULTI-CURR-BAD',
+          journalType: 'SETTLEMENT',
+          description: 'USD balanced but JPY unbalanced',
+          correlationId: 'corr-multi-bad',
+          entries: [
+            {
+              accountId: treasuryUsdId,
+              direction: 'DEBIT',
+              amountMinor: 1000n,
+              currencyCode: 'USD',
+            },
+            { accountId: walletAId, direction: 'CREDIT', amountMinor: 1000n, currencyCode: 'USD' },
+            {
+              accountId: treasuryJpyId,
+              direction: 'DEBIT',
+              amountMinor: 1000n,
+              currencyCode: 'JPY',
+            },
+            {
+              accountId: walletJpy.id,
+              direction: 'CREDIT',
+              amountMinor: 999n,
+              currencyCode: 'JPY',
+            },
+          ],
+        }),
+      ).rejects.toThrow(/Unbalanced posted journal/);
+
+      // Failed multi-currency journal must not alter existing balances
+      expect((await getAccountBalances(prisma, walletAId)).ledgerBalanceMinor).toBe(5000n);
+      expect((await getAccountBalances(prisma, walletJpy.id)).ledgerBalanceMinor).toBe(750000n);
+    });
   });
 
   describe('3. Concurrency, idempotency, and atomic rollback', () => {
@@ -576,10 +760,9 @@ describe('FinCore Milestone 1 — PostgreSQL Financial Schema & Double-Entry Led
               referenceId: 'JRN-ROLLBACK-001',
               idempotencyKeyId: idem.id,
               journalType: 'DEPOSIT',
-              status: 'POSTED',
-              description: 'Will fail balance check at COMMIT',
+              status: 'DRAFT',
+              description: 'Will fail balance check when transitioned to POSTED at COMMIT',
               correlationId: 'corr-rollback-001',
-              postedAt: new Date(),
             },
           });
 
@@ -602,6 +785,11 @@ describe('FinCore Milestone 1 — PostgreSQL Financial Schema & Double-Entry Led
                 lineNumber: 2,
               },
             ],
+          });
+
+          await tx.ledgerJournal.update({
+            where: { id: journal.id },
+            data: { status: 'POSTED', postedAt: new Date() },
           });
         }),
       ).rejects.toThrow(/Unbalanced posted journal/);

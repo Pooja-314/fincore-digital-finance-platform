@@ -101,7 +101,7 @@
 - **Planned Implementation Milestone:** Milestone 1.
 - **Testing & Verification Strategy:** Prisma migration verification, database constraint/trigger tests, double-entry invariant verification tests, and tenant-scoped retrieval query tests.
 - **Required Submission Evidence:** Prisma schema, reproducible SQL migrations, ERD/schema documentation, and passing DB invariant test output.
-- **Current Status:** `Implemented & Verified in Milestone 1 (PostgreSQL 16.16 migration 20261209144503_init_financial_ledger applied from clean DB; 17 integration tests passing against real PostgreSQL covering schema, deferred balanced-journal trigger, immutability, reversals, concurrency, holds, settlements, audit trail, and tenant-scoped AI metadata. Outstanding: pgvector similarity index deferred to Milestone 2 / Assessments 05–06; concurrent overdraft locking belongs to Assessment 07)`.
+- **Current Status:** `Implemented & Verified in Milestone 1 + Remediation (PostgreSQL 16.16 migrations 20261209144503_init_financial_ledger and 20261209150000_harden_posted_journal_immutability applied from clean DB; 20 integration tests passing against real PostgreSQL covering schema, DRAFT->POSTED lifecycle, deferred balanced-journal trigger, multi-currency balancing, direct-SQL INSERT/UPDATE/DELETE immutability, reversals, concurrency, holds, settlements, audit trail, and tenant-scoped AI metadata. Outstanding: pgvector similarity index deferred to Milestone 2 / Assessments 05–06; concurrent overdraft locking belongs to Assessment 07)`.
 
 ---
 

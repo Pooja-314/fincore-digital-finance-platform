@@ -163,12 +163,12 @@ erDiagram
 ### Posting Lifecycle
 
 1. A posting operation starts a PostgreSQL ACID transaction (`BEGIN`).
-2. It inserts the `ledger_journals` row (`POSTED` with `posted_at`, or `DRAFT` followed by `UPDATE` to `POSTED`) and all constituent `ledger_entries` rows (`amount_minor > 0`, valid `DEBIT`/`CREDIT` direction, matching account currency).
+2. It inserts the `ledger_journals` row strictly in `DRAFT` status, then inserts all constituent `ledger_entries` rows (`amount_minor > 0`, valid `DEBIT`/`CREDIT` direction, matching account currency).
 3. On each `INSERT` into `ledger_entries`, `trg_ledger_entries_validate_insert` immediately verifies:
    - The referenced account exists and is not `CLOSED`.
    - `ledger_entries.currency_code` matches `financial_accounts.currency_code`.
-   - The parent journal is not `VOIDED` or `REVERSED`.
-4. At `COMMIT` time, the deferred constraint triggers (`trg_ledger_journals_balanced` and `trg_ledger_entries_balanced`) execute atomically to verify:
+   - The parent journal is strictly in `DRAFT` status (rejecting any `INSERT` into `POSTED`, `VOIDED`, or `REVERSED` journals).
+4. Within the same transaction, the journal transitions `DRAFT → POSTED` with `posted_at`. At `COMMIT` time, the deferred constraint triggers (`trg_ledger_journals_balanced` and `trg_ledger_entries_balanced`) execute atomically to verify:
    - The posted journal has **at least 2 ledger entries**.
    - For **every currency** present in the journal, $\sum \text{DEBIT} = \sum \text{CREDIT}$.
 5. If any check fails, PostgreSQL aborts and rolls back the entire transaction—zero partial rows persist.
