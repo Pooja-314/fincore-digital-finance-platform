@@ -1,0 +1,10 @@
+{
+  "name": "@fincore/backend",
+  "version": "0.1.0",
+  "private": true,
+  "description": "FinCore Primary Business API (Node.js, Express, TypeScript, Prisma ORM)",
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  }
+}

@@ -1,0 +1,9 @@
+{
+  "name": "@fincore/frontend",
+  "version": "0.1.0",
+  "private": true,
+  "description": "FinCore Customer & Operator UI (Next.js App Router, React, TypeScript, Tailwind CSS, TanStack Query)",
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  }
+}

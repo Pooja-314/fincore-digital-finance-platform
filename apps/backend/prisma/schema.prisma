@@ -1,0 +1,15 @@
+// FinCore Prisma Schema — Milestone 0 Foundation
+//
+// Authoritative financial models (accounts, double-entry ledger journals/entries,
+// transfers, idempotency keys, audit logs, and AI/retrieval metadata) will be
+// introduced in Assessment 03 (Double-entry ledger database) and subsequent milestones.
+// No premature tables or migrations are created in Milestone 0.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
