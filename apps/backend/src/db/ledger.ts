@@ -5,6 +5,8 @@ import {
   type PrismaClient,
 } from '@prisma/client';
 
+export type LedgerDbClient = PrismaClient | Prisma.TransactionClient;
+
 export interface JournalEntryInput {
   accountId: string;
   direction: EntryDirection;
@@ -24,97 +26,92 @@ export interface PostJournalInput {
 }
 
 /**
- * Controlled atomic journal-posting helper.
- *
- * Enforces the strict DRAFT -> insert entries -> POSTED lifecycle inside a single
- * PostgreSQL ACID transaction:
- *   1. Creates the journal in DRAFT status.
- *   2. Inserts all ledger entries while the journal is DRAFT (validated by BEFORE INSERT trigger).
- *   3. Transitions the journal from DRAFT to POSTED with postedAt.
- *   4. At COMMIT, DEFERRABLE INITIALLY DEFERRED constraint triggers verify >= 2 entries
- *      and per-currency SUM(DEBIT) == SUM(CREDIT).
- *   5. Once POSTED (or REVERSED), all subsequent INSERT, UPDATE, and DELETE operations
- *      on that journal's entries are rejected at the database layer.
+ * Executes the strict DRAFT -> insert entries -> POSTED lifecycle using an existing
+ * Prisma transaction client so higher-level workflows (such as transfers and reversals)
+ * can compose atomic posting with row locks and transactional idempotency.
+ */
+export async function postLedgerJournalInTx(
+  tx: Prisma.TransactionClient,
+  input: PostJournalInput,
+): Promise<{ journalId: string; entryCount: number; postedAt: Date }> {
+  const now = new Date();
+
+  const journal = await tx.ledgerJournal.create({
+    data: {
+      referenceId: input.referenceId,
+      journalType: input.journalType,
+      status: 'DRAFT',
+      description: input.description,
+      correlationId: input.correlationId,
+      ...(input.idempotencyKeyId !== undefined ? { idempotencyKeyId: input.idempotencyKeyId } : {}),
+      ...(input.reversalOfJournalId !== undefined
+        ? { reversalOfJournalId: input.reversalOfJournalId }
+        : {}),
+      ...(input.metadata !== undefined ? { metadata: input.metadata } : {}),
+    },
+  });
+
+  await tx.ledgerEntry.createMany({
+    data: input.entries.map((entry, idx) => ({
+      journalId: journal.id,
+      accountId: entry.accountId,
+      direction: entry.direction,
+      amountMinor: entry.amountMinor,
+      currencyCode: entry.currencyCode,
+      lineNumber: idx + 1,
+      postedAt: now,
+    })),
+  });
+
+  await tx.ledgerJournal.update({
+    where: { id: journal.id },
+    data: {
+      status: 'POSTED',
+      postedAt: now,
+    },
+  });
+
+  if (input.reversalOfJournalId !== undefined) {
+    await tx.ledgerJournal.update({
+      where: { id: input.reversalOfJournalId },
+      data: { status: 'REVERSED' },
+    });
+  }
+
+  return { journalId: journal.id, entryCount: input.entries.length, postedAt: now };
+}
+
+/**
+ * Controlled atomic journal-posting helper wrapping `postLedgerJournalInTx` in a transaction.
  */
 export async function postLedgerJournal(
   prisma: PrismaClient,
   input: PostJournalInput,
 ): Promise<{ journalId: string; entryCount: number }> {
-  return prisma.$transaction(async (tx) => {
-    const now = new Date();
-
-    // Step 1: Create journal in DRAFT status
-    const journal = await tx.ledgerJournal.create({
-      data: {
-        referenceId: input.referenceId,
-        journalType: input.journalType,
-        status: 'DRAFT',
-        description: input.description,
-        correlationId: input.correlationId,
-        ...(input.idempotencyKeyId !== undefined
-          ? { idempotencyKeyId: input.idempotencyKeyId }
-          : {}),
-        ...(input.reversalOfJournalId !== undefined
-          ? { reversalOfJournalId: input.reversalOfJournalId }
-          : {}),
-        ...(input.metadata !== undefined ? { metadata: input.metadata } : {}),
-      },
-    });
-
-    // Step 2: Insert all ledger entries while journal is DRAFT
-    await tx.ledgerEntry.createMany({
-      data: input.entries.map((entry, idx) => ({
-        journalId: journal.id,
-        accountId: entry.accountId,
-        direction: entry.direction,
-        amountMinor: entry.amountMinor,
-        currencyCode: entry.currencyCode,
-        lineNumber: idx + 1,
-        postedAt: now,
-      })),
-    });
-
-    // Step 3: Transition journal from DRAFT to POSTED (validated by deferred constraint trigger at COMMIT)
-    await tx.ledgerJournal.update({
-      where: { id: journal.id },
-      data: {
-        status: 'POSTED',
-        postedAt: now,
-      },
-    });
-
-    // If this is a reversal journal, transition the original journal POSTED -> REVERSED
-    // without touching any of the original journal's posted entries.
-    if (input.reversalOfJournalId !== undefined) {
-      await tx.ledgerJournal.update({
-        where: { id: input.reversalOfJournalId },
-        data: { status: 'REVERSED' },
-      });
-    }
-
-    return { journalId: journal.id, entryCount: input.entries.length };
-  });
+  const result = await prisma.$transaction((tx) => postLedgerJournalInTx(tx, input));
+  return { journalId: result.journalId, entryCount: result.entryCount };
 }
 
 /**
  * Computes an account's posted ledger balance and available balance (ledger minus active holds)
  * in integer minor units according to the account's normal balance direction.
+ * Accepts either a PrismaClient or an active Prisma.TransactionClient.
  */
 export async function getAccountBalances(
-  prisma: PrismaClient,
+  db: LedgerDbClient,
   accountId: string,
 ): Promise<{
   ledgerBalanceMinor: bigint;
   activeHoldsMinor: bigint;
   availableBalanceMinor: bigint;
 }> {
-  const account = await prisma.financialAccount.findUniqueOrThrow({
+  const account = await db.financialAccount.findUniqueOrThrow({
     where: { id: accountId },
     select: { normalBalance: true },
   });
 
   const [debitAgg, creditAgg, holdAgg] = await Promise.all([
-    prisma.ledgerEntry.aggregate({
+    db.ledgerEntry.aggregate({
       where: {
         accountId,
         direction: 'DEBIT',
@@ -122,7 +119,7 @@ export async function getAccountBalances(
       },
       _sum: { amountMinor: true },
     }),
-    prisma.ledgerEntry.aggregate({
+    db.ledgerEntry.aggregate({
       where: {
         accountId,
         direction: 'CREDIT',
@@ -130,7 +127,7 @@ export async function getAccountBalances(
       },
       _sum: { amountMinor: true },
     }),
-    prisma.accountHold.aggregate({
+    db.accountHold.aggregate({
       where: {
         accountId,
         status: 'ACTIVE',

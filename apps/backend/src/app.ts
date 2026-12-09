@@ -10,6 +10,7 @@ import { createAccountsRouter } from './routes/accounts.routes.js';
 import { createAuthRouter } from './routes/auth.routes.js';
 import { createAdminRouter, createCustomersRouter } from './routes/customers.routes.js';
 import { createTransactionsRouter } from './routes/transactions.routes.js';
+import { createTransfersRouter } from './routes/transfers.routes.js';
 
 export function createApp(deps: { prisma: PrismaClient; config: BackendConfig }): Express {
   const { prisma, config } = deps;
@@ -63,6 +64,7 @@ export function createApp(deps: { prisma: PrismaClient; config: BackendConfig })
   app.use('/api/v1/admin', createAdminRouter(prisma, config));
   app.use('/api/v1/accounts', createAccountsRouter(prisma, config));
   app.use('/api/v1/transactions', createTransactionsRouter(prisma, config));
+  app.use('/api/v1/transfers', createTransfersRouter(prisma, config));
 
   app.use(notFoundHandler);
   app.use(errorHandler);

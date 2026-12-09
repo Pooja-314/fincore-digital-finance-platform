@@ -3,10 +3,9 @@ info:
   title: FinCore Primary Business API
   version: 0.2.0
   description: >
-    Simulated Digital Wallet, Ledger & Payment Processing REST API (Milestone 2:
+    Simulated Digital Wallet, Ledger & Payment Processing REST API (Milestones 2–3:
     Authentication, Authorization/RBAC, Customer Profiles, Read-Only Accounts,
-    Transactions & Ledger History). All data is synthetic. Money transfers and
-    ledger-posting endpoints are deferred to Milestone 3.
+    Transactions, Ledger History, and Atomic Transfers & Reversals). All data is synthetic.
 servers:
   - url: http://localhost:4000
     description: Local development server
@@ -277,6 +276,95 @@ paths:
           $ref: '#/components/responses/ForbiddenError'
         '404':
           $ref: '#/components/responses/NotFoundError'
+  /api/v1/transfers:
+    post:
+      summary: Execute an atomic, concurrency-safe, transactionally idempotent wallet transfer
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema:
+            type: string
+            minLength: 8
+            maxLength: 160
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [sourceAccountId, destinationAccountId, amountMinor, currencyCode]
+              properties:
+                sourceAccountId:
+                  type: string
+                  format: uuid
+                destinationAccountId:
+                  type: string
+                  format: uuid
+                amountMinor:
+                  type: string
+                  pattern: '^[1-9]\d{0,17}$'
+                currencyCode:
+                  type: string
+                  pattern: '^[A-Z]{3}$'
+                description:
+                  type: string
+                  minLength: 1
+                  maxLength: 500
+      responses:
+        '201':
+          description: Transfer completed atomically (or replayed with X-Idempotency-Replayed header)
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '409':
+          $ref: '#/components/responses/ConflictError'
+        '422':
+          description: Business invariant failed (INSUFFICIENT_FUNDS, CURRENCY_MISMATCH, ACCOUNT_NOT_ACTIVE)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /api/v1/transfers/{transferId}/reverse:
+    post:
+      summary: Atomically reverse a COMPLETED transfer via compensating reversal journal (ADMIN only)
+      parameters:
+        - name: transferId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [reason]
+              properties:
+                reason:
+                  type: string
+                  minLength: 3
+                  maxLength: 300
+      responses:
+        '200':
+          description: Transfer reversed atomically
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '409':
+          $ref: '#/components/responses/ConflictError'
 components:
   securitySchemes:
     BearerAuth:

@@ -118,6 +118,13 @@ enum UserRole {
   ADMIN
 }
 
+enum TransferStatus {
+  PENDING
+  COMPLETED
+  FAILED
+  REVERSED
+}
+
 // =============================================================================
 // A. Customer & Account Foundations
 // =============================================================================
@@ -134,6 +141,7 @@ model Currency {
   entries     LedgerEntry[]
   holds       AccountHold[]
   settlements SettlementRecord[]
+  transfers   Transfer[]
 
   @@map("currencies")
 }
@@ -167,11 +175,13 @@ model FinancialAccount {
   createdAt            DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt            DateTime       @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  customer    Customer?          @relation(fields: [customerId], references: [id], onDelete: Restrict)
-  currency    Currency           @relation(fields: [currencyCode], references: [code], onDelete: Restrict)
-  entries     LedgerEntry[]
-  holds       AccountHold[]
-  settlements SettlementRecord[]
+  customer            Customer?          @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  currency            Currency           @relation(fields: [currencyCode], references: [code], onDelete: Restrict)
+  entries             LedgerEntry[]
+  holds               AccountHold[]
+  settlements         SettlementRecord[]
+  outgoingTransfers   Transfer[]         @relation("TransferSourceAccount")
+  incomingTransfers   Transfer[]         @relation("TransferDestinationAccount")
 
   @@index([customerId])
   @@index([currencyCode, status])
@@ -200,9 +210,11 @@ model LedgerJournal {
   idempotencyKey    IdempotencyKey?    @relation(fields: [idempotencyKeyId], references: [id], onDelete: Restrict)
   reversalOfJournal LedgerJournal?     @relation("JournalReversal", fields: [reversalOfJournalId], references: [id], onDelete: Restrict)
   reversedByJournal LedgerJournal?     @relation("JournalReversal")
-  entries           LedgerEntry[]
-  capturedHold      AccountHold?
-  settlements       SettlementRecord[]
+  entries             LedgerEntry[]
+  capturedHold        AccountHold?
+  settlements         SettlementRecord[]
+  transfer            Transfer?          @relation("TransferJournal")
+  reversedTransfer    Transfer?          @relation("TransferReversalJournal")
 
   @@index([status, postedAt])
   @@index([correlationId])
@@ -328,7 +340,8 @@ model IdempotencyKey {
   createdAt          DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt          DateTime          @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  journal LedgerJournal?
+  journal  LedgerJournal?
+  transfer Transfer?
 
   @@unique([scope, key])
   @@index([expiresAt])
@@ -403,8 +416,9 @@ model AuthUser {
   createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt    DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  customer Customer?        @relation(fields: [customerId], references: [id], onDelete: Restrict)
-  sessions RefreshSession[]
+  customer  Customer?        @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  sessions  RefreshSession[]
+  transfers Transfer[]
 
   @@index([role, isActive])
   @@map("auth_users")
@@ -428,4 +442,39 @@ model RefreshSession {
   @@index([familyId])
   @@index([expiresAt])
   @@map("refresh_sessions")
+}
+
+// =============================================================================
+// H. Transfer Consistency Engine (Milestone 3 / Assessment 07)
+// =============================================================================
+
+model Transfer {
+  id                   String         @id @default(uuid()) @db.Uuid
+  referenceId          String         @unique @map("reference_id") @db.VarChar(120)
+  idempotencyKeyId     String         @unique @map("idempotency_key_id") @db.Uuid
+  sourceAccountId      String         @map("source_account_id") @db.Uuid
+  destinationAccountId String         @map("destination_account_id") @db.Uuid
+  amountMinor          BigInt         @map("amount_minor")
+  currencyCode         String         @map("currency_code") @db.Char(3)
+  status               TransferStatus @default(PENDING)
+  journalId            String         @unique @map("journal_id") @db.Uuid
+  reversalJournalId    String?        @unique @map("reversal_journal_id") @db.Uuid
+  initiatedByUserId    String         @map("initiated_by_user_id") @db.Uuid
+  description          String         @db.VarChar(500)
+  correlationId        String         @map("correlation_id") @db.VarChar(120)
+  createdAt            DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt            DateTime       @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  idempotencyKey     IdempotencyKey   @relation(fields: [idempotencyKeyId], references: [id], onDelete: Restrict)
+  sourceAccount      FinancialAccount @relation("TransferSourceAccount", fields: [sourceAccountId], references: [id], onDelete: Restrict)
+  destinationAccount FinancialAccount @relation("TransferDestinationAccount", fields: [destinationAccountId], references: [id], onDelete: Restrict)
+  currency           Currency         @relation(fields: [currencyCode], references: [code], onDelete: Restrict)
+  journal            LedgerJournal    @relation("TransferJournal", fields: [journalId], references: [id], onDelete: Restrict)
+  reversalJournal    LedgerJournal?   @relation("TransferReversalJournal", fields: [reversalJournalId], references: [id], onDelete: Restrict)
+  initiatedByUser    AuthUser         @relation(fields: [initiatedByUserId], references: [id], onDelete: Restrict)
+
+  @@index([sourceAccountId, createdAt])
+  @@index([destinationAccountId, createdAt])
+  @@index([status, createdAt])
+  @@map("transfers")
 }
