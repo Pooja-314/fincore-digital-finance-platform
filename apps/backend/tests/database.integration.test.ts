@@ -490,7 +490,7 @@ describe('FinCore Milestone 1 — PostgreSQL Financial Schema & Double-Entry Led
             )
           `;
         }),
-      ).rejects.toThrow(/entries may only be inserted while journal is DRAFT/);
+      ).rejects.toThrow(/while journal is DRAFT/);
 
       const count = await prisma.ledgerEntry.count({ where: { journalId } });
       expect(count).toBe(2);
@@ -634,6 +634,297 @@ describe('FinCore Milestone 1 — PostgreSQL Financial Schema & Double-Entry Led
       // Failed multi-currency journal must not alter existing balances
       expect((await getAccountBalances(prisma, walletAId)).ledgerBalanceMinor).toBe(5000n);
       expect((await getAccountBalances(prisma, walletJpy.id)).ledgerBalanceMinor).toBe(750000n);
+    });
+
+    it('rejects updating a DRAFT entry to use an account with a different currency', async () => {
+      const { treasuryUsdId, treasuryJpyId } = await seedBaseFixtures();
+
+      const draftJournal = await prisma.ledgerJournal.create({
+        data: {
+          referenceId: 'JRN-DRAFT-UPD-CURR',
+          journalType: 'ADJUSTMENT',
+          status: 'DRAFT',
+          description: 'Draft journal for UPDATE currency test',
+          correlationId: 'corr-draft-upd-curr',
+        },
+      });
+
+      const entry = await prisma.ledgerEntry.create({
+        data: {
+          journalId: draftJournal.id,
+          accountId: treasuryUsdId,
+          direction: 'DEBIT',
+          amountMinor: 1000n,
+          currencyCode: 'USD',
+          lineNumber: 1,
+        },
+      });
+
+      await expect(
+        prisma.ledgerEntry.update({
+          where: { id: entry.id },
+          data: { accountId: treasuryJpyId },
+        }),
+      ).rejects.toThrow(/does not match account/);
+    });
+
+    it('rejects updating a DRAFT entry to reference a CLOSED account', async () => {
+      const { customerAId, treasuryUsdId } = await seedBaseFixtures();
+
+      const closedAccount = await prisma.financialAccount.create({
+        data: {
+          accountNumber: 'WAL-USD-CLOSED',
+          customerId: customerAId,
+          accountType: 'CUSTOMER_WALLET',
+          normalBalance: 'CREDIT',
+          currencyCode: 'USD',
+          status: 'CLOSED',
+        },
+      });
+
+      const draftJournal = await prisma.ledgerJournal.create({
+        data: {
+          referenceId: 'JRN-DRAFT-UPD-CLOSED',
+          journalType: 'ADJUSTMENT',
+          status: 'DRAFT',
+          description: 'Draft journal for UPDATE CLOSED account test',
+          correlationId: 'corr-draft-upd-closed',
+        },
+      });
+
+      const entry = await prisma.ledgerEntry.create({
+        data: {
+          journalId: draftJournal.id,
+          accountId: treasuryUsdId,
+          direction: 'DEBIT',
+          amountMinor: 1000n,
+          currencyCode: 'USD',
+          lineNumber: 1,
+        },
+      });
+
+      await expect(
+        prisma.ledgerEntry.update({
+          where: { id: entry.id },
+          data: { accountId: closedAccount.id },
+        }),
+      ).rejects.toThrow(/CLOSED account/);
+    });
+
+    it('rejects updating a DRAFT entry to reference a non-DRAFT (POSTED or VOIDED) journal', async () => {
+      const { treasuryUsdId, walletAId } = await seedBaseFixtures();
+
+      const posted = await postLedgerJournal(prisma, {
+        referenceId: 'JRN-TARGET-POSTED',
+        journalType: 'DEPOSIT',
+        description: 'Posted destination journal',
+        correlationId: 'corr-target-posted',
+        entries: [
+          { accountId: treasuryUsdId, direction: 'DEBIT', amountMinor: 1000n, currencyCode: 'USD' },
+          { accountId: walletAId, direction: 'CREDIT', amountMinor: 1000n, currencyCode: 'USD' },
+        ],
+      });
+
+      const voidedJournal = await prisma.ledgerJournal.create({
+        data: {
+          referenceId: 'JRN-TARGET-VOIDED',
+          journalType: 'ADJUSTMENT',
+          status: 'VOIDED',
+          description: 'Voided destination journal',
+          correlationId: 'corr-target-voided',
+        },
+      });
+
+      const draftJournal = await prisma.ledgerJournal.create({
+        data: {
+          referenceId: 'JRN-SOURCE-DRAFT',
+          journalType: 'ADJUSTMENT',
+          status: 'DRAFT',
+          description: 'Draft source journal',
+          correlationId: 'corr-source-draft',
+        },
+      });
+
+      const entry = await prisma.ledgerEntry.create({
+        data: {
+          journalId: draftJournal.id,
+          accountId: treasuryUsdId,
+          direction: 'DEBIT',
+          amountMinor: 1000n,
+          currencyCode: 'USD',
+          lineNumber: 1,
+        },
+      });
+
+      // Moving DRAFT entry into POSTED journal must be rejected
+      await expect(
+        prisma.ledgerEntry.update({
+          where: { id: entry.id },
+          data: { journalId: posted.journalId, lineNumber: 99 },
+        }),
+      ).rejects.toThrow(/while journal is DRAFT/);
+
+      // Moving DRAFT entry into VOIDED journal must be rejected
+      await expect(
+        prisma.ledgerEntry.update({
+          where: { id: entry.id },
+          data: { journalId: voidedJournal.id },
+        }),
+      ).rejects.toThrow(/while journal is DRAFT/);
+    });
+
+    it('rejects changing an account currency after ledger activity (both Prisma and direct SQL)', async () => {
+      const { treasuryUsdId, walletAId } = await seedBaseFixtures();
+
+      await postLedgerJournal(prisma, {
+        referenceId: 'JRN-LOCK-CURR',
+        journalType: 'DEPOSIT',
+        description: 'Record ledger activity on walletA',
+        correlationId: 'corr-lock-curr',
+        entries: [
+          { accountId: treasuryUsdId, direction: 'DEBIT', amountMinor: 1000n, currencyCode: 'USD' },
+          { accountId: walletAId, direction: 'CREDIT', amountMinor: 1000n, currencyCode: 'USD' },
+        ],
+      });
+
+      await expect(
+        prisma.financialAccount.update({
+          where: { id: walletAId },
+          data: { currencyCode: 'JPY' },
+        }),
+      ).rejects.toThrow(/Cannot change currency of account/);
+
+      await expect(
+        prisma.$executeRaw`
+          UPDATE financial_accounts SET currency_code = 'JPY' WHERE id = ${walletAId}::uuid
+        `,
+      ).rejects.toThrow(/Cannot change currency of account/);
+    });
+
+    it('allows changing an account currency before any ledger activity exists', async () => {
+      const { walletBId } = await seedBaseFixtures();
+
+      const updated = await prisma.financialAccount.update({
+        where: { id: walletBId },
+        data: { currencyCode: 'JPY' },
+      });
+
+      expect(updated.currencyCode).toBe('JPY');
+    });
+
+    it('rejects directly changing a POSTED journal to REVERSED without a POSTED reversal journal', async () => {
+      const { treasuryUsdId, walletAId } = await seedBaseFixtures();
+
+      const posted = await postLedgerJournal(prisma, {
+        referenceId: 'JRN-DIRECT-REV-GUARD',
+        journalType: 'DEPOSIT',
+        description: 'Posted journal guarded against unbacked REVERSED transition',
+        correlationId: 'corr-direct-rev-guard',
+        entries: [
+          { accountId: treasuryUsdId, direction: 'DEBIT', amountMinor: 2500n, currencyCode: 'USD' },
+          { accountId: walletAId, direction: 'CREDIT', amountMinor: 2500n, currencyCode: 'USD' },
+        ],
+      });
+
+      // Direct Prisma UPDATE without any reversal journal must be rejected
+      await expect(
+        prisma.ledgerJournal.update({
+          where: { id: posted.journalId },
+          data: { status: 'REVERSED' },
+        }),
+      ).rejects.toThrow(/without an existing POSTED reversal journal/);
+
+      // Even with a DRAFT (unposted) reversal journal, direct SQL UPDATE to REVERSED must be rejected
+      await prisma.ledgerJournal.create({
+        data: {
+          referenceId: 'JRN-DRAFT-REV-ONLY',
+          journalType: 'REVERSAL',
+          status: 'DRAFT',
+          description: 'Unposted draft reversal',
+          correlationId: 'corr-draft-rev-only',
+          reversalOfJournalId: posted.journalId,
+        },
+      });
+
+      await expect(
+        prisma.$executeRaw`
+          UPDATE ledger_journals SET status = 'REVERSED'::"JournalStatus" WHERE id = ${posted.journalId}::uuid
+        `,
+      ).rejects.toThrow(/without an existing POSTED reversal journal/);
+    });
+
+    it('rejects posting a reversal journal against an invalid original journal (DRAFT, VOIDED, or REVERSED) and rolls back completely', async () => {
+      const { treasuryUsdId, walletAId } = await seedBaseFixtures();
+
+      const draftOriginal = await prisma.ledgerJournal.create({
+        data: {
+          referenceId: 'JRN-ORIG-DRAFT',
+          journalType: 'DEPOSIT',
+          status: 'DRAFT',
+          description: 'Unposted draft journal',
+          correlationId: 'corr-orig-draft',
+        },
+      });
+
+      const voidedOriginal = await prisma.ledgerJournal.create({
+        data: {
+          referenceId: 'JRN-ORIG-VOIDED',
+          journalType: 'DEPOSIT',
+          status: 'VOIDED',
+          description: 'Voided journal',
+          correlationId: 'corr-orig-voided',
+        },
+      });
+
+      // Reversing a DRAFT journal must fail and roll back completely
+      await expect(
+        postLedgerJournal(prisma, {
+          referenceId: 'JRN-REV-OF-DRAFT',
+          journalType: 'REVERSAL',
+          description: 'Invalid reversal of DRAFT journal',
+          correlationId: 'corr-rev-of-draft',
+          reversalOfJournalId: draftOriginal.id,
+          entries: [
+            { accountId: walletAId, direction: 'DEBIT', amountMinor: 1000n, currencyCode: 'USD' },
+            {
+              accountId: treasuryUsdId,
+              direction: 'CREDIT',
+              amountMinor: 1000n,
+              currencyCode: 'USD',
+            },
+          ],
+        }),
+      ).rejects.toThrow(/expected POSTED/);
+
+      expect(await prisma.ledgerJournal.count({ where: { referenceId: 'JRN-REV-OF-DRAFT' } })).toBe(
+        0,
+      );
+      expect(await prisma.ledgerEntry.count()).toBe(0);
+
+      // Reversing a VOIDED journal must fail and roll back completely
+      await expect(
+        postLedgerJournal(prisma, {
+          referenceId: 'JRN-REV-OF-VOIDED',
+          journalType: 'REVERSAL',
+          description: 'Invalid reversal of VOIDED journal',
+          correlationId: 'corr-rev-of-voided',
+          reversalOfJournalId: voidedOriginal.id,
+          entries: [
+            { accountId: walletAId, direction: 'DEBIT', amountMinor: 1000n, currencyCode: 'USD' },
+            {
+              accountId: treasuryUsdId,
+              direction: 'CREDIT',
+              amountMinor: 1000n,
+              currencyCode: 'USD',
+            },
+          ],
+        }),
+      ).rejects.toThrow(/expected POSTED/);
+
+      expect(
+        await prisma.ledgerJournal.count({ where: { referenceId: 'JRN-REV-OF-VOIDED' } }),
+      ).toBe(0);
+      expect(await prisma.ledgerEntry.count()).toBe(0);
     });
   });
 

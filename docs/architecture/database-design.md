@@ -164,10 +164,10 @@ erDiagram
 
 1. A posting operation starts a PostgreSQL ACID transaction (`BEGIN`).
 2. It inserts the `ledger_journals` row strictly in `DRAFT` status, then inserts all constituent `ledger_entries` rows (`amount_minor > 0`, valid `DEBIT`/`CREDIT` direction, matching account currency).
-3. On each `INSERT` into `ledger_entries`, `trg_ledger_entries_validate_insert` immediately verifies:
+3. On each `INSERT` or `UPDATE` on `ledger_entries`, `trg_ledger_entries_validate_insert` and `trg_ledger_entries_validate_update` acquire `FOR SHARE` row locks on the referenced account and journal(s) and immediately verify:
    - The referenced account exists and is not `CLOSED`.
    - `ledger_entries.currency_code` matches `financial_accounts.currency_code`.
-   - The parent journal is strictly in `DRAFT` status (rejecting any `INSERT` into `POSTED`, `VOIDED`, or `REVERSED` journals).
+   - The destination (and, on cross-journal `UPDATE`, source) journal exists and is strictly in `DRAFT` status (rejecting any `INSERT` or `UPDATE` targeting `POSTED`, `VOIDED`, or `REVERSED` journals).
 4. Within the same transaction, the journal transitions `DRAFT → POSTED` with `posted_at`. At `COMMIT` time, the deferred constraint triggers (`trg_ledger_journals_balanced` and `trg_ledger_entries_balanced`) execute atomically to verify:
    - The posted journal has **at least 2 ledger entries**.
    - For **every currency** present in the journal, $\sum \text{DEBIT} = \sum \text{CREDIT}$.
@@ -187,8 +187,9 @@ erDiagram
 
 ## 5. Immutability Enforcement & Reversal Strategy
 
-- **Immutable Ledger Entries:** `trg_ledger_entries_immutable` (`BEFORE UPDATE OR DELETE ON ledger_entries`) rejects any modification or deletion of entries belonging to a `POSTED` or `REVERSED` journal.
-- **Immutable Journal Core Fields:** `trg_ledger_journals_lifecycle` forbids deleting `POSTED`/`REVERSED` journals and restricts state transitions to `DRAFT → POSTED | VOIDED` and `POSTED → REVERSED`.
+- **Immutable Ledger Entries:** `trg_ledger_entries_immutable` (`BEFORE UPDATE OR DELETE ON ledger_entries`, acquiring `FOR SHARE` on `OLD.journal_id`) rejects any modification or deletion of entries belonging to a `POSTED` or `REVERSED` journal.
+- **Account Currency Immutability After Activity:** `trg_financial_accounts_protect_currency` (`BEFORE UPDATE OF currency_code ON financial_accounts`) rejects changing an account's `currency_code` once any `ledger_entries` row exists for that account. Because `fn_validate_ledger_entry_insert()` acquires `FOR SHARE` on `financial_accounts.id`, concurrent entry creation and currency updates serialize safely without race conditions.
+- **Immutable Journal Core Fields & Reversal Integrity:** `trg_ledger_journals_lifecycle` (`BEFORE INSERT OR UPDATE OR DELETE ON ledger_journals`) forbids deleting `POSTED`/`REVERSED` journals, forbids mutating core fields of `POSTED` journals, rejects posting a `REVERSAL` journal unless its original journal is `POSTED` (locking the original row `FOR UPDATE`), and rejects transitioning `POSTED → REVERSED` unless a corresponding `POSTED` reversal journal already exists (`FOR SHARE`).
 - **Append-Only Audit Trail:** `trg_audit_events_immutable` unconditionally rejects `UPDATE` and `DELETE` on `audit_events`.
 - **Reversal Strategy:** Corrections never edit or delete posted entries. Instead, a new journal with `journal_type = 'REVERSAL'` and `reversal_of_journal_id = <original_id>` posts opposite debit/credit entries atomically and transitions the original journal to `REVERSED`. A `UNIQUE` constraint on `reversal_of_journal_id` prevents double-reversing the same journal.
 
