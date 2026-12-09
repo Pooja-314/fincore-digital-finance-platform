@@ -11,7 +11,7 @@
 
 - **Access Tokens:** Short-lived HS256 JWTs signed with `JWT_ACCESS_SECRET` carrying `sub`, `role`, `customerId`, `type: 'access'`, `jti`, `iss: 'fincore-backend'`, and `aud: 'fincore-api'`.
 - **Refresh Sessions (`refresh_sessions`):** Cryptographically random 48-byte opaque tokens (`base64url`). Only the **SHA-256 hex digest** (`token_hash`) is persisted in PostgreSQL.
-- **Rotation & Reuse Detection:** `POST /api/v1/auth/refresh` atomically creates a replacement session in the same `family_id` and revokes the old session. Presenting an already-revoked refresh token revokes the entire `family_id` and returns `401 SESSION_REVOKED`.
+- **Rotation & Reuse Detection:** `POST /api/v1/auth/refresh` executes entirely inside a PostgreSQL transaction acquiring `SELECT ... FOR UPDATE` on `refresh_sessions` by `token_hash`, conditionally claiming `revoked_at IS NULL` so only one concurrent request can rotate a given token. If an already-revoked token is presented (including by a concurrent losing request), the transaction atomically revokes the entire `family_id`, records an `AUTH_REFRESH_REUSE_DETECTED` audit event, and commits the revocation before returning `401 SESSION_REVOKED`.
 - **Logout:** `POST /api/v1/auth/logout` revokes the refresh session and records an append-only `AUTH_LOGOUT` audit event.
 
 ## 3. Role-Based Access Control (Deny-by-Default)
@@ -27,9 +27,11 @@
 
 ## 4. Reusable Idempotency Infrastructure
 
-- `createIdempotencyMiddleware()` uses PostgreSQL `idempotency_keys` scoped by `(actor:METHOD:path, key)` with canonical SHA-256 `request_hash`.
-- Replaying the same `Idempotency-Key` with the identical payload returns the stored status/body with `X-Idempotency-Replayed: true`.
-- Replaying the same `Idempotency-Key` with a different payload returns `409 IDEMPOTENCY_CONFLICT`.
+- `withIdempotency()` uses PostgreSQL `idempotency_keys` scoped strictly to authenticated principals (`user:<userId>:METHOD:path`, key) with canonical SHA-256 `request_hash`.
+- Registration (`POST /api/v1/auth/register`) intentionally does **not** use response-caching idempotency, and `withIdempotency()` also blocks caching any response containing `accessToken`, `refreshToken`, `password`, or `passwordHash`.
+- Durable completion (`status = 'COMPLETED'`, `response_status_code`, `response_body`) is `await`ed before sending the HTTP response; persistence failures return `500 IDEMPOTENCY_PERSISTENCE_FAILED` and mark the record `FAILED` rather than silently succeeding.
+- Replaying the same `Idempotency-Key` with the identical payload returns the stored status/body with `X-Idempotency-Replayed: true`; a different payload returns `409 IDEMPOTENCY_CONFLICT`; an active in-flight request (`locked_until > now`) returns `409 IDEMPOTENCY_IN_PROGRESS`.
+- `FAILED` records and expired `IN_PROGRESS` records (`locked_until <= now`) are safely reclaimed via an atomic conditional `UPDATE` so only one caller can retry.
 - _Scope note:_ Financial transfer idempotency is **not** claimed complete until Milestone 3 implements and tests the actual transfer workflow.
 
 ## 5. Known Security Limitations (Deferred to Subsequent Milestones)

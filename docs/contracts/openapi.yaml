@@ -35,10 +35,8 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
   /api/v1/auth/register:
     post:
-      summary: Register a new customer account (always assigns CUSTOMER role)
+      summary: Register a new customer account (always assigns CUSTOMER role; does not cache tokens in idempotency records)
       security: []
-      parameters:
-        - $ref: '#/components/parameters/IdempotencyKeyOptional'
       requestBody:
         required: true
         content:

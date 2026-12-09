@@ -4,7 +4,6 @@ import { z } from 'zod';
 import { type BackendConfig } from '../config/env.js';
 import { asyncHandler } from '../lib/async-handler.js';
 import { createRequireAuth } from '../middleware/auth.js';
-import { createIdempotencyMiddleware } from '../middleware/idempotency.js';
 import {
   getCurrentUserProfile,
   loginUser,
@@ -47,11 +46,12 @@ const refreshSchema = z
 export function createAuthRouter(prisma: PrismaClient, config: BackendConfig): Router {
   const router = Router();
   const requireAuth = createRequireAuth(prisma, config);
-  const optionalIdempotency = createIdempotencyMiddleware(prisma, { required: false });
 
+  // Registration intentionally does NOT use response-caching idempotency so plaintext
+  // accessToken / refreshToken credentials are never persisted in idempotency_keys.
+  // Duplicate registrations are handled deterministically via UNIQUE(email) -> 409.
   router.post(
     '/register',
-    optionalIdempotency,
     asyncHandler(async (req, res) => {
       const body = registerSchema.parse(req.body);
       const result = await registerCustomer(prisma, config, {

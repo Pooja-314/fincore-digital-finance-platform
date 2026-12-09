@@ -5,7 +5,7 @@ import { type BackendConfig } from '../config/env.js';
 import { asyncHandler } from '../lib/async-handler.js';
 import { ForbiddenError, NotFoundError } from '../lib/errors.js';
 import { createRequireAuth } from '../middleware/auth.js';
-import { createIdempotencyMiddleware } from '../middleware/idempotency.js';
+import { withIdempotency } from '../middleware/idempotency.js';
 import { requireRoles } from '../middleware/rbac.js';
 
 const updateProfileSchema = z
@@ -22,7 +22,6 @@ const paginationSchema = z.object({
 export function createCustomersRouter(prisma: PrismaClient, config: BackendConfig): Router {
   const router = Router();
   const requireAuth = createRequireAuth(prisma, config);
-  const optionalIdempotency = createIdempotencyMiddleware(prisma, { required: false });
 
   router.get(
     '/me',
@@ -59,8 +58,7 @@ export function createCustomersRouter(prisma: PrismaClient, config: BackendConfi
     '/me',
     requireAuth,
     requireRoles('CUSTOMER'),
-    optionalIdempotency,
-    asyncHandler(async (req, res) => {
+    withIdempotency(prisma, async (req) => {
       const auth = req.auth;
       const customerId = auth?.customerId;
       if (!auth || !customerId) {
@@ -98,7 +96,18 @@ export function createCustomersRouter(prisma: PrismaClient, config: BackendConfi
         return customer;
       });
 
-      res.status(200).json({ data: { customer: updated } });
+      return {
+        statusCode: 200,
+        body: {
+          data: {
+            customer: {
+              ...updated,
+              createdAt: updated.createdAt.toISOString(),
+              updatedAt: updated.updatedAt.toISOString(),
+            },
+          },
+        },
+      };
     }),
   );
 

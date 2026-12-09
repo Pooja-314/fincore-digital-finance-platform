@@ -1,3 +1,4 @@
+import express from 'express';
 import jwt from 'jsonwebtoken';
 import request from 'supertest';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
@@ -5,7 +6,11 @@ import { createApp } from '../src/app.js';
 import { loadConfig } from '../src/config/env.js';
 import { createPrismaClient } from '../src/db/client.js';
 import { postLedgerJournal } from '../src/db/ledger.js';
-import { hashPassword } from '../src/lib/crypto.js';
+import { hashPassword, hashRequestPayload } from '../src/lib/crypto.js';
+import { createRequireAuth } from '../src/middleware/auth.js';
+import { correlationIdMiddleware } from '../src/middleware/correlation-id.js';
+import { errorHandler } from '../src/middleware/error-handler.js';
+import { withIdempotency } from '../src/middleware/idempotency.js';
 
 const testConfig = loadConfig({
   NODE_ENV: 'test',
@@ -517,6 +522,199 @@ describe('FinCore Milestone 2 — Authentication, Authorization/RBAC & Core REST
       expect((conflict.body as { error: { code: string } }).error.code).toBe(
         'IDEMPOTENCY_CONFLICT',
       );
+    });
+
+    it('never persists accessToken or refreshToken in idempotency_keys on registration and isolates independent callers', async () => {
+      const sharedKey = 'shared-anon-idem-key-0001';
+
+      const regA = await request(app)
+        .post('/api/v1/auth/register')
+        .set('Idempotency-Key', sharedKey)
+        .send({
+          email: 'caller.a@fincore.example',
+          password: 'StrongPassword!123',
+          fullName: 'Caller A',
+        })
+        .expect(201);
+      const bodyA = regA.body as AuthPayload;
+
+      // Zero idempotency records (and zero plaintext tokens) may be persisted for registration
+      expect(await prisma.idempotencyKey.count()).toBe(0);
+
+      // An independent caller sending the exact same Idempotency-Key registers as themselves
+      // and NEVER receives Caller A's authentication tokens
+      const regB = await request(app)
+        .post('/api/v1/auth/register')
+        .set('Idempotency-Key', sharedKey)
+        .send({
+          email: 'caller.b@fincore.example',
+          password: 'StrongPassword!456',
+          fullName: 'Caller B',
+        })
+        .expect(201);
+      const bodyB = regB.body as AuthPayload;
+
+      expect(bodyB.data.user.email).toBe('caller.b@fincore.example');
+      expect(bodyB.data.tokens.accessToken).not.toBe(bodyA.data.tokens.accessToken);
+      expect(bodyB.data.tokens.refreshToken).not.toBe(bodyA.data.tokens.refreshToken);
+      expect(await prisma.idempotencyKey.count()).toBe(0);
+    });
+
+    it('prevents concurrent refresh-token double rotation and durably revokes the session family on reuse', async () => {
+      const alice = await registerTestCustomer('race.refresh@fincore.example', 'Race Refresh User');
+      const originalRefresh = alice.tokens.refreshToken;
+
+      const [res1, res2] = await Promise.all([
+        request(app).post('/api/v1/auth/refresh').send({ refreshToken: originalRefresh }),
+        request(app).post('/api/v1/auth/refresh').send({ refreshToken: originalRefresh }),
+      ]);
+
+      const statuses = [res1.status, res2.status].sort((a, b) => a - b);
+      expect(statuses).toEqual([200, 401]);
+
+      const winner = res1.status === 200 ? res1 : res2;
+      const loser = res1.status === 401 ? res1 : res2;
+      expect((loser.body as { error: { code: string } }).error.code).toBe('SESSION_REVOKED');
+
+      // Only 2 sessions total in family (original + 1 replacement; no orphaned second replacement)
+      const allSessions = await prisma.refreshSession.findMany({
+        where: { userId: alice.user.id },
+      });
+      expect(allSessions).toHaveLength(2);
+
+      // Reuse detection from the concurrent loser must have durably revoked ALL sessions in the family
+      const activeSessions = allSessions.filter((s) => s.revokedAt === null);
+      expect(activeSessions).toHaveLength(0);
+
+      // Winner's replacement token must also be rejected because the family was revoked
+      const winnerReplacement = (winner.body as { data: { tokens: { refreshToken: string } } }).data
+        .tokens.refreshToken;
+      await request(app)
+        .post('/api/v1/auth/refresh')
+        .send({ refreshToken: winnerReplacement })
+        .expect(401);
+    });
+
+    it('blocks concurrent duplicate requests while IN_PROGRESS, recovers expired IN_PROGRESS, and retries FAILED records', async () => {
+      const alice = await registerTestCustomer('idem.recover@fincore.example', 'Recover User');
+      const scope = `user:${alice.user.id}:PATCH:/api/v1/customers/me`.slice(0, 120);
+      const payload = { fullName: 'Recovered Name' };
+      const reqHash = hashRequestPayload(payload);
+
+      // 1. Active IN_PROGRESS record (lockedUntil in future) blocks concurrent duplicate with 409
+      const activeKey = 'idem-active-lock-0001';
+      await prisma.idempotencyKey.create({
+        data: {
+          scope,
+          key: activeKey,
+          requestHash: reqHash,
+          status: 'IN_PROGRESS',
+          lockedUntil: new Date(Date.now() + 60_000),
+          expiresAt: new Date(Date.now() + 3600_000),
+        },
+      });
+
+      const inProgressRes = await request(app)
+        .patch('/api/v1/customers/me')
+        .set('Authorization', `Bearer ${alice.tokens.accessToken}`)
+        .set('Idempotency-Key', activeKey)
+        .send(payload)
+        .expect(409);
+      expect((inProgressRes.body as { error: { code: string } }).error.code).toBe(
+        'IDEMPOTENCY_IN_PROGRESS',
+      );
+
+      // 2. Expired IN_PROGRESS record (lockedUntil in past) is safely recovered and completed
+      const expiredKey = 'idem-expired-lock-0001';
+      await prisma.idempotencyKey.create({
+        data: {
+          scope,
+          key: expiredKey,
+          requestHash: reqHash,
+          status: 'IN_PROGRESS',
+          lockedUntil: new Date(Date.now() - 5_000),
+          expiresAt: new Date(Date.now() + 3600_000),
+        },
+      });
+
+      const recoveredRes = await request(app)
+        .patch('/api/v1/customers/me')
+        .set('Authorization', `Bearer ${alice.tokens.accessToken}`)
+        .set('Idempotency-Key', expiredKey)
+        .send(payload)
+        .expect(200);
+      expect(
+        (recoveredRes.body as { data: { customer: { fullName: string } } }).data.customer.fullName,
+      ).toBe('Recovered Name');
+
+      const expiredRecordAfter = await prisma.idempotencyKey.findUniqueOrThrow({
+        where: { scope_key: { scope, key: expiredKey } },
+      });
+      expect(expiredRecordAfter.status).toBe('COMPLETED');
+
+      // 3. FAILED record can be safely retried and transitions to COMPLETED
+      const failedKey = 'idem-failed-retry-0001';
+      const failedPayload = { fullName: 'Retried After Failure' };
+      await prisma.idempotencyKey.create({
+        data: {
+          scope,
+          key: failedKey,
+          requestHash: hashRequestPayload(failedPayload),
+          status: 'FAILED',
+          lockedUntil: null,
+          expiresAt: new Date(Date.now() + 3600_000),
+        },
+      });
+
+      const retriedRes = await request(app)
+        .patch('/api/v1/customers/me')
+        .set('Authorization', `Bearer ${alice.tokens.accessToken}`)
+        .set('Idempotency-Key', failedKey)
+        .send(failedPayload)
+        .expect(200);
+      expect(
+        (retriedRes.body as { data: { customer: { fullName: string } } }).data.customer.fullName,
+      ).toBe('Retried After Failure');
+
+      const failedRecordAfter = await prisma.idempotencyKey.findUniqueOrThrow({
+        where: { scope_key: { scope, key: failedKey } },
+      });
+      expect(failedRecordAfter.status).toBe('COMPLETED');
+    });
+
+    it('surfaces 500 and marks record FAILED when idempotency completion persistence fails', async () => {
+      const alice = await registerTestCustomer('idem.fail@fincore.example', 'Persist Fail User');
+      const testApp = express();
+      testApp.use(express.json());
+      testApp.use(correlationIdMiddleware);
+      const requireAuth = createRequireAuth(prisma, testConfig);
+      testApp.post(
+        '/test-persist-fail',
+        requireAuth,
+        withIdempotency(prisma, () => Promise.resolve({ statusCode: 200, body: { ok: true } }), {
+          persistCompletion: () => Promise.reject(new Error('Simulated DB persistence outage')),
+        }),
+      );
+      testApp.use(errorHandler);
+
+      const failKey = 'idem-persist-fail-0001';
+      const res = await request(testApp)
+        .post('/test-persist-fail')
+        .set('Authorization', `Bearer ${alice.tokens.accessToken}`)
+        .set('Idempotency-Key', failKey)
+        .send({ action: 'ping' })
+        .expect(500);
+
+      expect((res.body as { error: { code: string } }).error.code).toBe(
+        'IDEMPOTENCY_PERSISTENCE_FAILED',
+      );
+
+      const scope = `user:${alice.user.id}:POST:/test-persist-fail`.slice(0, 120);
+      const persisted = await prisma.idempotencyKey.findUniqueOrThrow({
+        where: { scope_key: { scope, key: failKey } },
+      });
+      expect(persisted.status).toBe('FAILED');
+      expect(persisted.responseBody).toBeNull();
     });
   });
 });

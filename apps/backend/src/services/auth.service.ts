@@ -233,6 +233,14 @@ export async function loginUser(
   };
 }
 
+interface LockedRefreshSessionRow {
+  id: string;
+  user_id: string;
+  family_id: string;
+  expires_at: Date;
+  revoked_at: Date | null;
+}
+
 export async function rotateRefreshSession(
   prisma: PrismaClient,
   config: BackendConfig,
@@ -244,63 +252,91 @@ export async function rotateRefreshSession(
   },
 ): Promise<{ tokens: AuthTokenBundle }> {
   const tokenHash = sha256Hex(input.refreshToken);
-  const session = await prisma.refreshSession.findUnique({
-    where: { tokenHash },
-    include: { user: true },
-  });
-
-  if (!session) {
-    throw new UnauthorizedError('Invalid refresh token', 'INVALID_REFRESH_TOKEN');
-  }
-
-  // Reuse detection: if an already-revoked refresh token is presented, revoke the entire family.
-  if (session.revokedAt !== null) {
-    await prisma.refreshSession.updateMany({
-      where: { familyId: session.familyId, revokedAt: null },
-      data: { revokedAt: new Date() },
-    });
-    throw new UnauthorizedError('Refresh session has been revoked', 'SESSION_REVOKED');
-  }
-
-  if (session.expiresAt.getTime() <= Date.now()) {
-    throw new UnauthorizedError('Refresh session has expired', 'SESSION_EXPIRED');
-  }
-
-  if (!session.user.isActive) {
-    throw new UnauthorizedError('User account is inactive', 'UNAUTHORIZED');
-  }
-
   const nextRefreshToken = generateOpaqueRefreshToken();
   const nextRefreshHash = sha256Hex(nextRefreshToken);
   const nextRefreshExpiresAt = new Date(
     Date.now() + parseTtlToSeconds(config.JWT_REFRESH_TTL) * 1000,
   );
-  const now = new Date();
 
-  await prisma.$transaction(async (tx) => {
+  // Entire lookup, lock, reuse-detection revocation, and atomic rotation execute inside
+  // one PostgreSQL transaction with SELECT ... FOR UPDATE on refresh_sessions.
+  const outcome = await prisma.$transaction(async (tx) => {
+    const rows = await tx.$queryRaw<LockedRefreshSessionRow[]>`
+      SELECT id, user_id, family_id, expires_at, revoked_at
+      FROM refresh_sessions
+      WHERE token_hash = ${tokenHash}
+      FOR UPDATE
+    `;
+
+    const session = rows[0];
+    if (!session) {
+      return { kind: 'NOT_FOUND' as const };
+    }
+
+    const now = new Date();
+
+    // Reuse detection: if the session is already revoked (including by a concurrent winner),
+    // revoke the entire family atomically and COMMIT before throwing 401 SESSION_REVOKED.
+    if (session.revoked_at !== null) {
+      await tx.refreshSession.updateMany({
+        where: { familyId: session.family_id, revokedAt: null },
+        data: { revokedAt: now },
+      });
+      await tx.auditEvent.create({
+        data: {
+          actorId: session.user_id,
+          actorType: 'SYSTEM',
+          action: 'AUTH_REFRESH_REUSE_DETECTED',
+          resourceType: 'REFRESH_SESSION',
+          resourceId: session.id,
+          correlationId: input.correlationId,
+          metadata: { familyId: session.family_id },
+        },
+      });
+      return { kind: 'REVOKED' as const };
+    }
+
+    if (session.expires_at.getTime() <= now.getTime()) {
+      return { kind: 'EXPIRED' as const };
+    }
+
+    const user = await tx.authUser.findUnique({
+      where: { id: session.user_id },
+      select: { id: true, role: true, customerId: true, isActive: true },
+    });
+
+    if (!user?.isActive) {
+      return { kind: 'INACTIVE' as const };
+    }
+
     const nextSession = await tx.refreshSession.create({
       data: {
-        userId: session.userId,
+        userId: session.user_id,
         tokenHash: nextRefreshHash,
-        familyId: session.familyId,
+        familyId: session.family_id,
         expiresAt: nextRefreshExpiresAt,
         userAgent: input.userAgent?.slice(0, 255) ?? null,
         ipAddress: input.ipAddress?.slice(0, 64) ?? null,
       },
     });
 
-    await tx.refreshSession.update({
-      where: { id: session.id },
+    // Conditional update guards against any non-active transition even if called concurrently.
+    const claimed = await tx.refreshSession.updateMany({
+      where: { id: session.id, revokedAt: null },
       data: {
         revokedAt: now,
         replacedBySessionId: nextSession.id,
       },
     });
 
+    if (claimed.count !== 1) {
+      throw new UnauthorizedError('Refresh session has been revoked', 'SESSION_REVOKED');
+    }
+
     await tx.auditEvent.create({
       data: {
-        actorId: session.userId,
-        actorType: session.user.role === 'CUSTOMER' ? 'CUSTOMER' : 'OPERATOR',
+        actorId: session.user_id,
+        actorType: user.role === 'CUSTOMER' ? 'CUSTOMER' : 'OPERATOR',
         action: 'AUTH_SESSION_REFRESHED',
         resourceType: 'REFRESH_SESSION',
         resourceId: nextSession.id,
@@ -308,10 +344,28 @@ export async function rotateRefreshSession(
         metadata: { previousSessionId: session.id },
       },
     });
+
+    return {
+      kind: 'ROTATED' as const,
+      user,
+    };
   });
 
+  if (outcome.kind === 'NOT_FOUND') {
+    throw new UnauthorizedError('Invalid refresh token', 'INVALID_REFRESH_TOKEN');
+  }
+  if (outcome.kind === 'REVOKED') {
+    throw new UnauthorizedError('Refresh session has been revoked', 'SESSION_REVOKED');
+  }
+  if (outcome.kind === 'EXPIRED') {
+    throw new UnauthorizedError('Refresh session has expired', 'SESSION_EXPIRED');
+  }
+  if (outcome.kind === 'INACTIVE') {
+    throw new UnauthorizedError('User account is inactive', 'UNAUTHORIZED');
+  }
+
   const access = signAccessToken(
-    { userId: session.user.id, role: session.user.role, customerId: session.user.customerId },
+    { userId: outcome.user.id, role: outcome.user.role, customerId: outcome.user.customerId },
     config.JWT_ACCESS_SECRET,
     config.JWT_ACCESS_TTL,
   );
