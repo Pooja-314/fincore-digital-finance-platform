@@ -10,6 +10,7 @@ export default tseslint.config(
       '**/dist/**',
       '**/build/**',
       '**/coverage/**',
+      'apps/frontend/next-env.d.ts',
       'apps/analytics-service/**',
     ],
   },

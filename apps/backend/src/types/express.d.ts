@@ -12,6 +12,7 @@ declare global {
     interface Request {
       correlationId: string;
       auth?: AuthContext;
+      rawBody?: Buffer;
     }
   }
 }

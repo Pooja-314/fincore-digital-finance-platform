@@ -9,8 +9,8 @@
 | **Milestone 0** | Repository foundation, service boundaries, architecture & traceability docs, tooling, CI baseline | Foundation for 01–15 (baseline governance for 09, 10, 11) |
 | **Milestone 1** | Core data model, double-entry ledger, identity & authorization, core REST APIs                    | 03, 04, 02                                                |
 | **Milestone 2** | Python financial calculations & FastAPI risk/retrieval service                                    | 05, 06                                                    |
-| **Milestone 3** | Transfer consistency engine, sandbox payment & notification integrations, MCP/tool workflows      | 07, 08                                                    |
-| **Milestone 4** | Financial customer frontend & AI-assisted user experience                                         | 01                                                        |
+| **Milestone 3** | Transfer consistency engine                                                                       | 07                                                        |
+| **Milestone 4** | Sandbox payment/webhook hardening, notification outbox, MCP/tool workflows & customer frontend    | 01, 08                                                    |
 | **Milestone 5** | Containerized stack, Git governance, secure CI/CD, comprehensive testing & API contracts          | 09, 10, 11, 12, 13                                        |
 | **Milestone 6** | Secure deployment & recovery, observability, and financial incident simulation                    | 14, 15                                                    |
 
@@ -18,23 +18,25 @@
 
 ## Summary Index
 
-| #   | Official Assessment Title             | Integrated AI & Agentic Engineering Extension   | Planned Milestone | Current Status                                                          |
-| --- | ------------------------------------- | ----------------------------------------------- | ----------------- | ----------------------------------------------------------------------- |
-| 01  | Financial customer frontend           | AI-assisted user experience                     | Milestone 4       | Not Started (Boundary Ready)                                            |
-| 02  | Financial REST APIs                   | LLM-backed APIs and orchestration               | Milestone 2       | Core REST APIs Implemented & Verified (LLM endpoints deferred)          |
-| 03  | Double-entry ledger database          | AI-ready data models, embeddings, and retrieval | Milestone 1       | Implemented & Verified (4 migrations, 32 DB tests; pgvector deferred)   |
-| 04  | Financial identity and authorization  | AI security, privacy, and responsible access    | Milestone 2       | Core Auth/RBAC Implemented & Verified (MFA/lockout/AI guards deferred)  |
-| 05  | Python financial calculations         | Python AI data and knowledge pipelines          | Milestone 3       | Core Decimal Calculations Verified (AI pipelines deferred)              |
-| 06  | FastAPI risk analytics                | FastAPI model and retrieval service             | Milestone 3       | Rule-Based Risk & Ops API Verified (AI retrieval deferred)              |
-| 07  | Transfer consistency engine           | Stateful agentic workflows                      | Milestone 3       | Core Atomic Transfer & Reversal Engine Verified (AI workflows deferred) |
-| 08  | Payment and notification integrations | Tool calling and MCP integration                | Milestone 3       | Not Started (Sandbox Rules Defined)                                     |
-| 09  | Containerized financial stack         | Containerized AI runtime                        | Milestone 5       | Foundation Started (`docker-compose.yml` DB/Redis)                      |
-| 10  | Git and change governance             | Versioned prompts and agent definitions         | Milestone 5       | Foundation Started (Git `main` + Conventional Commits)                  |
-| 11  | Secure financial CI/CD                | AI CI/CD quality gates                          | Milestone 5       | Foundation Started (`.github/workflows/ci.yml`)                         |
-| 12  | Ledger and payment testing            | AI evaluation and regression testing            | Milestone 5       | Not Started (Test Stack Defined)                                        |
-| 13  | Financial API contracts               | AI and agent API documentation                  | Milestone 5       | In Progress (`docs/contracts/openapi.yaml` published for M2 endpoints)  |
-| 14  | Secure deployment and recovery        | Production AI observability                     | Milestone 6       | Not Started                                                             |
-| 15  | Financial incident simulation         | Agentic incident response                       | Milestone 6       | Not Started                                                             |
+**Status labels:** `IMPLEMENTED` means code or documentation exists; `TESTED` names evidence actually executed; `PARTIALLY VERIFIED` means only some acceptance criteria have evidence; `NOT VERIFIED` marks checks not run or blocked; `DEFERRED` marks intentionally outstanding scope. One assessment can carry several labels.
+
+| #   | Official Assessment Title             | Integrated AI & Agentic Engineering Extension   | Planned Milestone | Current Status                                                                                                                                                     |
+| --- | ------------------------------------- | ----------------------------------------------- | ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 01  | Financial customer frontend           | AI-assisted user experience                     | Milestone 4       | IMPLEMENTED; TESTED (5 contract/session tests, production image, local GET /); PARTIALLY VERIFIED; NOT VERIFIED (customer-flow browser E2E); DEFERRED (AI copilot) |
+| 02  | Financial REST APIs                   | LLM-backed APIs and orchestration               | Milestone 2       | IMPLEMENTED; PARTIALLY VERIFIED (source contracts/OpenAPI); NOT VERIFIED (live conformance); DEFERRED (LLM orchestration)                                          |
+| 03  | Double-entry ledger database          | AI-ready data models, embeddings, and retrieval | Milestone 1       | IMPLEMENTED; TESTED (32 isolated PostgreSQL integration tests); PARTIAL (AI metadata); DEFERRED (pgvector, concurrent overdraft)                                   |
+| 04  | Financial identity and authorization  | AI security, privacy, and responsible access    | Milestone 2       | IMPLEMENTED; TESTED (14 API integration plus 8 auth/config unit tests); PARTIALLY VERIFIED; DEFERRED (MFA, distributed limits, AI controls)                        |
+| 05  | Python financial calculations         | Python AI data and knowledge pipelines          | Milestone 3       | IMPLEMENTED; TESTED (9 calculation tests); PARTIAL; DEFERRED (AI pipelines)                                                                                        |
+| 06  | FastAPI risk analytics                | FastAPI model and retrieval service             | Milestone 3       | IMPLEMENTED; TESTED (15 HTTP/calculation tests, image, live health/token checks); PARTIALLY VERIFIED; DEFERRED (retrieval)                                         |
+| 07  | Transfer consistency engine           | Stateful agentic workflows                      | Milestone 3       | IMPLEMENTED; TESTED (12 isolated transfer/reversal integration tests, including concurrency)                                                                       |
+| 08  | Payment and notification integrations | Tool calling and MCP integration                | Milestone 4       | IMPLEMENTED; TESTED (17 payment, 16 notification, 3 dead-letter, 30 reconciliation DB tests); DEFERRED (MCP/C2-C5)                                                 |
+| 09  | Containerized financial stack         | Containerized AI runtime                        | Milestone 5       | IMPLEMENTED; TESTED (all 3 images built; all 5 local services healthy and HTTP-smoked)                                                                             |
+| 10  | Git and change governance             | Versioned prompts and agent definitions         | Milestone 5       | IMPLEMENTED (PR template); NOT VERIFIED (CI/governance); DEFERRED (CODEOWNERS owners, prompt versioning)                                                           |
+| 11  | Secure financial CI/CD                | AI CI/CD quality gates                          | Milestone 5       | IMPLEMENTED (workflow); NOT VERIFIED (CI run); 8 audit findings remain (5 production); PostCSS/Next.js resolved                                                    |
+| 12  | Ledger and payment testing            | AI evaluation and regression testing            | Milestone 5       | TESTED (136 backend DB/unit, 5 frontend, 15 analytics tests); NOT VERIFIED (browser E2E/CI)                                                                        |
+| 13  | Financial API contracts               | AI and agent API documentation                  | Milestone 5       | IMPLEMENTED; TESTED (YAML parsing/targeted assertions); NOT VERIFIED (live semantic conformance)                                                                   |
+| 14  | Secure deployment and recovery        | Production AI observability                     | Milestone 6       | IMPLEMENTED; TESTED (PowerShell parse); NOT VERIFIED (restore drill/production recovery)                                                                           |
+| 15  | Financial incident simulation         | Agentic incident response                       | Milestone 6       | IMPLEMENTED (synthetic script/runbook); NOT VERIFIED (exercise/alerting); DEFERRED (production simulation)                                                         |
 
 ---
 
@@ -58,7 +60,7 @@
 - **Planned Implementation Milestone:** Milestone 4.
 - **Testing & Verification Strategy:** React Testing Library + Vitest/Jest component tests; Playwright end-to-end flows covering login, transfer submission, AI assistant rendering, human-approval dialog, and AI-unavailable fallback.
 - **Required Submission Evidence:** Working Next.js UI, component & E2E test reports, screenshots/walkthrough of core wallet flows and AI-assisted UX with human approval gate.
-- **Current Status:** `Not Started (Boundary Ready in Milestone 0)`.
+- **Current Status:** `Partial: Next.js App Router login, session refresh/logout, wallet balances, transaction history, transfer review/submission/status, validation/loading/error states, and synthetic-data notice implemented. Five Node contract/session tests, production build, and isolated frontend-container GET / smoke pass; login, wallet, history, and transfer flows are verified at API level against synthetic demo customers in the isolated fincore_demo database; browser E2E verification remains pending.`
 
 ---
 
@@ -79,7 +81,7 @@
 - **Planned Implementation Milestone:** Milestone 1.
 - **Testing & Verification Strategy:** Supertest + Jest/Vitest API integration tests covering happy paths, validation errors, pagination, health/readiness, and LLM mock/timeout degradation tests.
 - **Required Submission Evidence:** Express route/service code, integration test results, structured log samples, and verified `/health` + `/ready` responses.
-- **Current Status:** `Not Started (Boundary Ready in Milestone 0)`.
+- **Current Status:** `Core REST APIs implemented. Route/response contracts were reviewed against source; the primary OpenAPI 3.1 contract was extended for notification dead-letter inspection and parses as YAML. LLM orchestration remains deferred; no live backend calls were made in this session.`
 
 ---
 
@@ -123,7 +125,7 @@
 - **Planned Implementation Milestone:** Milestone 1.
 - **Testing & Verification Strategy:** Supertest security test suite covering auth flows, token revocation, RBAC matrix, BOLA/IDOR attempts, prompt-injection defense cases, and cross-tenant retrieval isolation tests.
 - **Required Submission Evidence:** Auth/RBAC middleware & policy code, security test results, and audit log verification samples.
-- **Current Status:** `Not Started (Trust Boundaries Defined in Milestone 0)`.
+- **Current Status:** `Core auth/RBAC remains implemented. JWT secrets now reject common placeholders and low-entropy values; process-local login throttling is 5 attempts per IP per 15-minute window. Four middleware tests and backend typecheck pass. MFA, distributed lockout, and AI-specific controls remain deferred.`
 
 ---
 
@@ -143,7 +145,7 @@
 - **Planned Implementation Milestone:** Milestone 2.
 - **Testing & Verification Strategy:** `pytest` unit & property-based/parameterized tests covering rounding edge cases, reconciliation invariants, and knowledge pipeline sanitization/chunking determinism.
 - **Required Submission Evidence:** Python calculation and pipeline modules, comprehensive `pytest` report with coverage.
-- **Current Status:** `Not Started (Boundary Ready in Milestone 0)`.
+- **Current Status:** `Existing Decimal calculation library retained; 9 calculation tests passed in this workstream, including added precision/tolerance/invalid-input cases. AI document pipelines remain deferred.`
 
 ---
 
@@ -163,7 +165,7 @@
 - **Planned Implementation Milestone:** Milestone 2.
 - **Testing & Verification Strategy:** `pytest` + `httpx` async API tests verifying risk scoring rules, auth rejection, retrieval tenant-scoping, structured output schemas, and mock LLM provider behavior.
 - **Required Submission Evidence:** FastAPI service implementation, OpenAPI schema export, `pytest`/`httpx` test report.
-- **Current Status:** `Not Started (Boundary Ready in Milestone 0)`.
+- **Current Status:** `Internal token authentication is required for analytics API routes, using constant-time comparison; health/readiness remain public. Analytics OpenAPI 3.1 parses. All 15 HTTP/calculation tests pass on Python 3.13.11 in a separate Windows environment and the Linux container; live container health/readiness returned 200, unauthenticated sample access returned 401, and an authenticated request returned four synthetic rows. The pre-existing Python 3.13.1 virtual environment still hangs in asyncio and was not replaced. Retrieval remains deferred.`
 
 ---
 
@@ -185,7 +187,7 @@
 - **Planned Implementation Milestone:** Milestone 3.
 - **Testing & Verification Strategy:** Concurrency stress tests (parallel transfer race tests), idempotency replay/conflict tests, state-transition negative tests, and stateful workflow checkpoint/resume + human-approval tests.
 - **Required Submission Evidence:** Transfer engine & workflow code, concurrency and idempotency test logs, state-transition verification results.
-- **Current Status:** `Not Started (Invariants Defined in Milestone 0)`.
+- **Current Status:** `All 12 transfer/reversal database integration tests pass against the isolated fincore_test database, including idempotency, overdraft, reversal, and concurrency cases. Transaction acquisition now allows up to 10 seconds under contention; each test recreates its app to isolate the process-local login limiter.`
 
 ---
 
@@ -203,10 +205,10 @@
   - Expose least-privilege, schema-validated tool definitions and an MCP-compatible read-only tool server (e.g., lookup transfer status, inspect sandbox payment event, fetch policy rules) with server-side RBAC enforcement and strict prohibition on autonomous ledger writes.
 - **Relevant Architectural Components:** `apps/backend`, Redis 7, `apps/analytics-service`, sandbox provider adapters.
 - **Dependencies on Other Assessments:** 02, 04, 07.
-- **Planned Implementation Milestone:** Milestone 3.
+- **Planned Implementation Milestone:** Milestone 4.
 - **Testing & Verification Strategy:** Supertest webhook signature/replay/deduplication tests, job retry & DLQ tests, and MCP/tool-calling authorization & schema-validation tests.
 - **Required Submission Evidence:** Sandbox adapter, webhook handler, worker code, MCP/tool registry, and passing integration test output.
-- **Current Status:** `Not Started (Sandbox Rules Defined in Milestone 0)`.
+- **Current Status:** `Stage A + Stage B + Stage C1 remain intact. The read-only, role-protected dead-letter route omits payload, deduplication key, and raw provider error and caps pages at 10000. Isolated PostgreSQL tests pass: 17 payment/webhook, 16 notification-worker, 3 dead-letter route, and 30 reconciliation cases. Staff roles have global read access consistent with the current RBAC model. Scheduled runs, dead-letter replay, settlement-file ingestion, remediation workflows, MCP, and a real notification adapter remain deferred (C2-C5).`
 
 ---
 
@@ -226,7 +228,7 @@
 - **Planned Implementation Milestone:** Milestone 5 (DB/Redis baseline created in Milestone 0).
 - **Testing & Verification Strategy:** `docker-compose config` validation, container build checks, healthcheck startup verification, and containerized smoke tests.
 - **Required Submission Evidence:** Dockerfiles, `docker-compose.yml`, container health verification output.
-- **Current Status:** `Foundation Started (PostgreSQL 16 & Redis 7 baseline in docker-compose.yml)`.
+- **Current Status:** `Backend, frontend, and analytics images built sequentially. The isolated fincore-local Compose project runs PostgreSQL, Redis, backend, analytics, and frontend healthy; local HTTP checks returned 200 for frontend /, backend /health and /ready, and analytics /health and /ready. Analytics token checks returned 401 without a token and 200 with the configured local token. Compose does not apply migrations; all 12 migrations were applied manually only after verifying the new fincore-local_fincore_postgres_data volume and fincore_test database identity.`
 
 ---
 
@@ -246,7 +248,7 @@
 - **Planned Implementation Milestone:** Milestone 5 (baseline initialized in Milestone 0).
 - **Testing & Verification Strategy:** Commit message convention checks, `git log` / `git status` audit, secret scan verification, and prompt-version schema validation.
 - **Required Submission Evidence:** Git commit log, PR template, `CODEOWNERS`, and versioned prompt/agent registry.
-- **Current Status:** `Foundation Started (Git main branch & Conventional Commits established in Milestone 0)`.
+- **Current Status:** `Existing Git/main and Conventional Commit foundations remain. A pull request template was added. CODEOWNERS is deferred until real owner/team handles are provided; prompt/agent versioning remains pending.`
 
 ---
 
@@ -265,7 +267,7 @@
 - **Planned Implementation Milestone:** Milestone 5 (baseline `.github/workflows/ci.yml` created in Milestone 0).
 - **Testing & Verification Strategy:** Triggering CI on PRs and verifying pass/fail gate behavior across JS/TS, Python, security, and AI eval jobs.
 - **Required Submission Evidence:** Workflow YAML files and verified CI execution logs.
-- **Current Status:** `Foundation Started (Baseline CI workflow created in Milestone 0)`.
+- **Current Status:** `CI now includes frontend contract/session checks, database-free backend unit tests, Prisma schema validation, production npm audit, locked Python sync, pytest, and a test-report artifact. Workflow was not run. The PostCSS and Next.js audit findings are resolved by a lockfile correction. Remaining findings: 5 production packages, all high (Zod, Prisma, and Prisma dependencies); the full tree adds 3 Vitest-related packages, for 8 total (5 high, 1 moderate, 2 critical). Deployment/container CI remains pending.`
 
 ---
 
@@ -285,7 +287,7 @@
 - **Planned Implementation Milestone:** Milestone 5 (incremental tests written during Milestones 1–4).
 - **Testing & Verification Strategy:** Full automated test execution across all workspaces plus AI eval harness scoring report.
 - **Required Submission Evidence:** Complete test suites, coverage reports, concurrency test logs, and AI evaluation regression report.
-- **Current Status:** `Not Started (Test Stack Defined in Milestone 0)`.
+- **Current Status:** `The complete backend suite passed 136/136 tests across 11 files against the isolated test database. The frontend contract/session suite passed 5/5 tests. Analytics HTTP and calculation tests passed 15/15 under Python 3.13.11 (one Starlette deprecation warning). Browser E2E and CI were not run.`
 
 ---
 
@@ -305,7 +307,7 @@
 - **Planned Implementation Milestone:** Milestone 5.
 - **Testing & Verification Strategy:** OpenAPI schema linting and automated contract tests against live Express & FastAPI test servers.
 - **Required Submission Evidence:** OpenAPI YAML/JSON specs, contract validation logs, and AI/tool contract docs.
-- **Current Status:** `Not Started (Contract Rules Defined in Milestone 0)`.
+- **Current Status:** `Backend OpenAPI 3.1 contract was extended for dead-letter inspection; standalone analytics OpenAPI 3.1 was added. Both YAML documents parse and basic paths/security metadata were checked; automated semantic conformance and live API validation remain pending.`
 
 ---
 
@@ -325,7 +327,7 @@
 - **Planned Implementation Milestone:** Milestone 6.
 - **Testing & Verification Strategy:** Backup/restore drill execution, reconciliation verification test, fail-fast config tests, and AI telemetry log/metric inspection.
 - **Required Submission Evidence:** Deployment & recovery runbooks, verified restore drill output, observability dashboards/log samples.
-- **Current Status:** `Not Started`.
+- **Current Status:** `Added guarded PostgreSQL backup and new-database restore scripts plus a recovery runbook. PowerShell static parsing passed; scripts and restore drills were not run. Production deployment, observability, and verified recovery objectives remain pending.`
 
 ---
 
@@ -345,4 +347,4 @@
 - **Planned Implementation Milestone:** Milestone 6.
 - **Testing & Verification Strategy:** Live/automated execution of incident scenarios with post-incident ledger reconciliation assertions and agentic triage output evaluation.
 - **Required Submission Evidence:** Simulation scripts, execution logs, reconciliation proof, agentic triage report, and incident post-mortem documents.
-- **Current Status:** `Not Started`.
+- **Current Status:** `Added a synthetic file-only authentication incident timeline script and triage runbook. Scripts were not executed; no alerting, recovery drill, or post-mortem evidence is claimed.`

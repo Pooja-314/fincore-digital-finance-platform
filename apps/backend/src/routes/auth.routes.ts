@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { type BackendConfig } from '../config/env.js';
 import { asyncHandler } from '../lib/async-handler.js';
 import { createRequireAuth } from '../middleware/auth.js';
+import { createLoginRateLimit } from '../middleware/auth-rate-limit.js';
 import {
   getCurrentUserProfile,
   loginUser,
@@ -46,6 +47,7 @@ const refreshSchema = z
 export function createAuthRouter(prisma: PrismaClient, config: BackendConfig): Router {
   const router = Router();
   const requireAuth = createRequireAuth(prisma, config);
+  const loginRateLimit = createLoginRateLimit();
 
   // Registration intentionally does NOT use response-caching idempotency so plaintext
   // accessToken / refreshToken credentials are never persisted in idempotency_keys.
@@ -66,6 +68,7 @@ export function createAuthRouter(prisma: PrismaClient, config: BackendConfig): R
 
   router.post(
     '/login',
+    loginRateLimit,
     asyncHandler(async (req, res) => {
       const body = loginSchema.parse(req.body);
       const result = await loginUser(prisma, config, {

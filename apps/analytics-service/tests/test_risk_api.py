@@ -2,11 +2,41 @@
 
 from datetime import datetime, timedelta, timezone
 
+import pytest
 from fastapi.testclient import TestClient
 
 from app.main import app
 
-client = TestClient(app)
+
+@pytest.fixture(autouse=True)
+def configure_internal_token(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("INTERNAL_SERVICE_TOKEN", "test-internal-token")
+
+
+client = TestClient(app, headers={"X-Internal-Service-Token": "test-internal-token"})
+
+
+def test_analytics_routes_require_internal_service_token(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("INTERNAL_SERVICE_TOKEN", "test-internal-token")
+    assert client.get(
+        "/api/v1/risk/sample-dataset",
+        headers={"X-Internal-Service-Token": ""},
+    ).status_code == 401
+    assert client.get(
+        "/api/v1/risk/sample-dataset",
+        headers={"X-Internal-Service-Token": "wrong-token"},
+    ).status_code == 401
+    assert client.get(
+        "/api/v1/risk/sample-dataset",
+        headers={"X-Internal-Service-Token": "test-internal-token"},
+    ).status_code == 200
+    monkeypatch.delenv("INTERNAL_SERVICE_TOKEN")
+    unconfigured = client.get(
+        "/api/v1/risk/sample-dataset",
+        headers={"X-Internal-Service-Token": "test-internal-token"},
+    )
+    assert unconfigured.status_code == 503
+    assert client.get("/health", headers={}).status_code == 200
 
 
 def test_health_readiness_and_sample_dataset() -> None:
@@ -118,3 +148,17 @@ def test_operations_reporting_and_invalid_request_rejection() -> None:
 
     bad_empty = client.post("/api/v1/risk/analyze", json={"transactions": []})
     assert bad_empty.status_code == 422
+
+
+def test_reversed_and_pending_transactions_are_counted_but_not_posted_volume() -> None:
+    sample = client.get("/api/v1/risk/sample-dataset").json()[0]
+    txs = [
+        {**sample, "transaction_id": "TX-REV", "status": "REVERSED", "amount": "80.00"},
+        {**sample, "transaction_id": "TX-PEND", "status": "PENDING", "amount": "50.00"},
+        {**sample, "transaction_id": "TX-POST", "status": "POSTED", "amount": "20.00"},
+    ]
+    response = client.post("/api/v1/reports/operations", json={"transactions": txs})
+    assert response.status_code == 200
+    result = response.json()
+    assert (result["reversed_count"], result["pending_count"], result["posted_count"]) == (1, 1, 1)
+    assert result["currency_volumes"][0]["posted_volume"] == "20.00"

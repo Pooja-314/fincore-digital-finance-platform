@@ -11,19 +11,19 @@ import { createRequireAuth } from '../src/middleware/auth.js';
 import { correlationIdMiddleware } from '../src/middleware/correlation-id.js';
 import { errorHandler } from '../src/middleware/error-handler.js';
 import { withIdempotency } from '../src/middleware/idempotency.js';
+import { assertTestDatabase, requireTestDatabaseUrl } from './helpers/test-database.js';
 
 const testConfig = loadConfig({
   NODE_ENV: 'test',
   LOG_LEVEL: 'error',
   BACKEND_PORT: '4001',
-  DATABASE_URL:
-    process.env.DATABASE_URL ??
-    'postgresql://fincore_user:replace_with_local_postgres_password@127.0.0.1:5433/fincore_dev?schema=public',
+  DATABASE_URL: requireTestDatabaseUrl(),
   JWT_ACCESS_SECRET: 'test_access_secret_at_least_32_characters_long_0001',
   JWT_REFRESH_SECRET: 'test_refresh_secret_at_least_32_characters_long_0002',
   JWT_ACCESS_TTL: '15m',
   JWT_REFRESH_TTL: '7d',
   CORS_ALLOWED_ORIGINS: 'http://localhost:3000',
+  PAYMENT_WEBHOOK_SECRET: 'test_webhook_signing_secret_at_least_32_chars_0001',
 });
 
 const prisma = createPrismaClient();
@@ -37,6 +37,7 @@ interface AuthPayload {
 }
 
 async function resetAllTables(): Promise<void> {
+  await assertTestDatabase(prisma);
   await prisma.$executeRawUnsafe(`
     TRUNCATE TABLE
       refresh_sessions,
@@ -112,6 +113,7 @@ describe('FinCore Milestone 2 — Authentication, Authorization/RBAC & Core REST
           DATABASE_URL: 'postgresql://user:pass@localhost:5432/db',
           JWT_ACCESS_SECRET: 'short',
           JWT_REFRESH_SECRET: 'short',
+          PAYMENT_WEBHOOK_SECRET: 'test_webhook_signing_secret_at_least_32_chars_0001',
         }),
       ).toThrow(/Invalid backend configuration/);
 
@@ -120,6 +122,7 @@ describe('FinCore Milestone 2 — Authentication, Authorization/RBAC & Core REST
           DATABASE_URL: 'postgresql://user:pass@localhost:5432/db',
           JWT_ACCESS_SECRET: 'identical_secret_value_at_least_32_characters_long',
           JWT_REFRESH_SECRET: 'identical_secret_value_at_least_32_characters_long',
+          PAYMENT_WEBHOOK_SECRET: 'test_webhook_signing_secret_at_least_32_chars_0001',
         }),
       ).toThrow(/distinct/);
     });

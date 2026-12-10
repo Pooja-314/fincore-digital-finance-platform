@@ -1,11 +1,14 @@
 openapi: 3.1.0
 info:
   title: FinCore Primary Business API
-  version: 0.2.0
+  version: 0.3.0
   description: >
-    Simulated Digital Wallet, Ledger & Payment Processing REST API (Milestones 2–3:
+    Simulated Digital Wallet, Ledger & Payment Processing REST API (Milestones 2–4:
     Authentication, Authorization/RBAC, Customer Profiles, Read-Only Accounts,
-    Transactions, Ledger History, and Atomic Transfers & Reversals). All data is synthetic.
+    Transactions, Ledger History, Atomic Transfers & Reversals, and Sandbox Payment,
+    Webhook and Reconciliation endpoints). All data is synthetic and no real money is moved.
+    Payment initiation is at-least-once with provider-side idempotency; webhooks are
+    HMAC-verified and payload-hash bound.
 servers:
   - url: http://localhost:4000
     description: Local development server
@@ -179,6 +182,31 @@ paths:
       responses:
         '200':
           description: Paginated list of customers
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+  /api/v1/admin/notifications/dead-letters:
+    get:
+      summary: Paginated read-only notification dead-letter inspection (ADMIN, SUPPORT, or RISK_ANALYST)
+      parameters:
+        - name: page
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 10000
+            default: 1
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: Terminally failed notification metadata; payload, deduplication key, and raw provider error are excluded
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NotificationDeadLettersResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
         '401':
           $ref: '#/components/responses/UnauthorizedError'
         '403':
@@ -372,6 +400,341 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+  /api/v1/payments:
+    post:
+      summary: Initiate a labeled MOCK_SANDBOX payment (requires Idempotency-Key; outbound provider delivery is at-least-once with a stable idempotency key)
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema:
+            type: string
+            minLength: 8
+            maxLength: 160
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [accountId, amountMinor, currencyCode]
+              properties:
+                accountId:
+                  type: string
+                  format: uuid
+                amountMinor:
+                  type: string
+                  pattern: '^[1-9]\d{0,17}$'
+                currencyCode:
+                  type: string
+                  pattern: '^[A-Z]{3}$'
+                description:
+                  type: string
+                  minLength: 1
+                  maxLength: 500
+                  default: Sandbox wallet deposit
+                simulateFailure:
+                  type: boolean
+                  description: Sandbox-only deterministic decline trigger
+      responses:
+        '201':
+          description: Payment accepted for sandbox processing (or replayed with X-Idempotency-Replayed header)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaymentResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '409':
+          description: Idempotency in progress or conflicting payload; code IDEMPOTENCY_IN_PROGRESS or IDEMPOTENCY_CONFLICT
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '422':
+          description: Sandbox decline or business invariant failure (ACCOUNT_NOT_ACTIVE, CURRENCY_MISMATCH, CLEARING_ACCOUNT_UNAVAILABLE)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+    get:
+      summary: List payments (customers are scoped to their own accounts; privileged roles may list all)
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Limit'
+        - name: status
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [CREATED, PENDING, PROCESSING, SUCCEEDED, FAILED, CANCELLED]
+      responses:
+        '200':
+          description: Paginated public payment projection (internal FK and actor ids are never returned)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaymentListResponse'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+  /api/v1/payments/{paymentId}:
+    get:
+      summary: Fetch one payment with an explicit public field projection (ownership/RBAC enforced)
+      parameters:
+        - name: paymentId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Public payment projection
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaymentResponse'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+  /api/v1/webhooks/{provider}:
+    post:
+      summary: HMAC-SHA256 verified sandbox provider webhook (no user bearer token; payload-hash bound and replay protected)
+      security: []
+      parameters:
+        - name: provider
+          in: path
+          required: true
+          schema:
+            type: string
+            enum: [sandbox_mock]
+        - name: X-Webhook-Timestamp
+          in: header
+          required: true
+          description: Unix seconds; must be within PAYMENT_WEBHOOK_REPLAY_WINDOW_SECONDS
+          schema:
+            type: string
+            pattern: '^\d{10}$'
+        - name: X-Webhook-Signature
+          in: header
+          required: true
+          description: Hex HMAC-SHA256 of "<timestamp>.<raw-body>"; sha256= prefix is accepted
+          schema:
+            type: string
+            pattern: '^(sha256=)?[a-fA-F0-9]{64}$'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [eventId, eventType, providerReference, amountMinor, currencyCode]
+              properties:
+                eventId:
+                  type: string
+                  minLength: 4
+                  maxLength: 160
+                eventType:
+                  type: string
+                  enum: [payment.succeeded, payment.failed, payment.cancelled]
+                providerReference:
+                  type: string
+                  minLength: 4
+                  maxLength: 160
+                amountMinor:
+                  type: string
+                  pattern: '^[1-9]\d{0,17}$'
+                currencyCode:
+                  type: string
+                  pattern: '^[A-Z]{3}$'
+                failureReason:
+                  type: string
+                  maxLength: 500
+      responses:
+        '200':
+          description: Event processed, already processed idempotently, or safe retry of a failed identical event
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WebhookOutcome'
+        '400':
+          description: Malformed body/timestamp or timestamp outside the replay window
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: Missing, malformed, or invalid HMAC signature
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '409':
+          description: Same eventId with a different signed payload (WEBHOOK_PAYLOAD_MISMATCH) or incompatible terminal payment state
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '422':
+          description: Amount/currency mismatch, unknown payment, or frozen/closed account
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '503':
+          description: Unexpected processing failure (WEBHOOK_PROCESSING_UNAVAILABLE); redeliver the identical event
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /api/v1/admin/reconciliation:
+    get:
+      summary: Read-only payment/webhook/ledger reconciliation report (ADMIN or RISK_ANALYST)
+      responses:
+        '200':
+          description: Reconciliation report
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReconciliationResponse'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+  /api/v1/admin/reconciliation/run:
+    post:
+      summary: Run reconciliation and persist an immutable snapshot (ADMIN or RISK_ANALYST)
+      description: >
+        Computes a bounded, repeatable-read reconciliation snapshot, persists the run and
+        discrepancies atomically with an audit event, and returns the persisted report.
+        An optional `Idempotency-Key` header replays the same terminal run instead of
+        duplicating it; an in-progress duplicate returns 409. Replaying a failed run also
+        returns 409 (RECONCILIATION_RUN_FAILED); use a new key to start another run.
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: false
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 160
+      responses:
+        '200':
+          description: Persisted reconciliation run and report
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReconciliationRunExecutionResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '409':
+          $ref: '#/components/responses/ConflictError'
+  /api/v1/admin/reconciliation/runs:
+    get:
+      summary: List persisted reconciliation runs (ADMIN or RISK_ANALYST)
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: Paginated reconciliation run history
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReconciliationRunsResponse'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+  /api/v1/admin/reconciliation/runs/{runId}:
+    get:
+      summary: Retrieve a persisted reconciliation run and report (ADMIN or RISK_ANALYST)
+      parameters:
+        - $ref: '#/components/parameters/RunId'
+      responses:
+        '200':
+          description: Persisted run; the report is null unless the run status is COMPLETED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReconciliationRunDetailResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+  /api/v1/admin/reconciliation/runs/{runId}/discrepancies:
+    get:
+      summary: List persisted discrepancies for a run (ADMIN or RISK_ANALYST)
+      parameters:
+        - $ref: '#/components/parameters/RunId'
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Limit'
+        - name: type
+          in: query
+          required: false
+          schema:
+            $ref: '#/components/schemas/ReconciliationIssueType'
+        - name: severity
+          in: query
+          required: false
+          schema:
+            $ref: '#/components/schemas/ReconciliationSeverity'
+        - name: paymentId
+          in: query
+          required: false
+          schema:
+            type: string
+            format: uuid
+        - name: providerReference
+          in: query
+          required: false
+          schema:
+            type: string
+            maxLength: 160
+      responses:
+        '200':
+          description: Paginated discrepancy snapshot
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReconciliationDiscrepanciesResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '409':
+          description: The run failed or is still in progress, so it has no valid findings
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
 components:
   securitySchemes:
     BearerAuth:
@@ -409,6 +772,13 @@ components:
         type: string
         minLength: 8
         maxLength: 160
+    RunId:
+      name: runId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
   schemas:
     ErrorResponse:
       type: object
@@ -428,6 +798,507 @@ components:
               type: array
               items:
                 type: object
+    NotificationDeadLetter:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - eventType
+        - channel
+        - recipientAccountId
+        - resourceType
+        - resourceId
+        - attemptCount
+        - maxAttempts
+        - deadLetteredAt
+        - createdAt
+        - updatedAt
+        - correlationId
+      properties:
+        id:
+          type: string
+          format: uuid
+        eventType:
+          type: string
+        channel:
+          type: string
+        recipientAccountId:
+          type: [string, 'null']
+          format: uuid
+        resourceType:
+          type: string
+        resourceId:
+          type: string
+        attemptCount:
+          type: integer
+          minimum: 0
+        maxAttempts:
+          type: integer
+          minimum: 1
+        deadLetteredAt:
+          type: string
+          format: date-time
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+        correlationId:
+          type: string
+    NotificationDeadLettersResponse:
+      type: object
+      required: [data, pagination]
+      properties:
+        data:
+          type: object
+          required: [items]
+          properties:
+            items:
+              type: array
+              items:
+                $ref: '#/components/schemas/NotificationDeadLetter'
+        pagination:
+          $ref: '#/components/schemas/Pagination'
+    Payment:
+      type: object
+      required:
+        - id
+        - referenceId
+        - accountId
+        - providerName
+        - providerMode
+        - providerReference
+        - amountMinor
+        - currencyCode
+        - status
+        - journalId
+        - failureReason
+        - description
+        - correlationId
+        - createdAt
+      properties:
+        id:
+          type: string
+          format: uuid
+        referenceId:
+          type: string
+        accountId:
+          type: string
+          format: uuid
+        providerName:
+          type: string
+          example: sandbox_mock
+        providerMode:
+          type: string
+          enum: [MOCK_SANDBOX]
+        providerReference:
+          type: [string, 'null']
+        amountMinor:
+          type: string
+          pattern: '^[0-9]+$'
+        currencyCode:
+          type: string
+          pattern: '^[A-Z]{3}$'
+        status:
+          type: string
+          enum: [CREATED, PENDING, PROCESSING, SUCCEEDED, FAILED, CANCELLED]
+        journalId:
+          type: [string, 'null']
+          format: uuid
+        failureReason:
+          type: [string, 'null']
+        description:
+          type: string
+        correlationId:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+    PaymentResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: object
+          required: [payment]
+          properties:
+            payment:
+              $ref: '#/components/schemas/Payment'
+    Pagination:
+      type: object
+      required: [page, limit, total, totalPages]
+      properties:
+        page:
+          type: integer
+        limit:
+          type: integer
+        total:
+          type: integer
+        totalPages:
+          type: integer
+    PaymentListResponse:
+      type: object
+      required: [data, pagination]
+      properties:
+        data:
+          type: object
+          required: [items]
+          properties:
+            items:
+              type: array
+              items:
+                $ref: '#/components/schemas/Payment'
+        pagination:
+          type: object
+          required: [page, limit, total, totalPages]
+          properties:
+            page:
+              type: integer
+            limit:
+              type: integer
+            total:
+              type: integer
+            totalPages:
+              type: integer
+    WebhookOutcome:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: object
+          required: [status, eventId]
+          properties:
+            status:
+              type: string
+              enum: [processed, already_processed, failed, rejected]
+            eventId:
+              type: string
+            error:
+              type: string
+            errorCode:
+              type: string
+    ReconciliationResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: object
+          required: [report]
+          properties:
+            report:
+              type: object
+              required:
+                - generatedAt
+                - totalPaymentsExamined
+                - totalWebhookEventsExamined
+                - matchedRecords
+                - mismatches
+                - missingRecords
+                - duplicateEvents
+                - processingErrors
+              properties:
+                generatedAt:
+                  type: string
+                  format: date-time
+                asOf:
+                  type: string
+                  format: date-time
+                  description: Transaction snapshot timestamp for the report.
+                reportVersion:
+                  type: string
+                  example: stage-c-v1
+                runId:
+                  type: string
+                  format: uuid
+                totalPaymentsExamined:
+                  type: integer
+                totalWebhookEventsExamined:
+                  type: integer
+                totalLedgerJournalsExamined:
+                  type: integer
+                matchedRecords:
+                  type: integer
+                discrepancyCount:
+                  type: integer
+                criticalCount:
+                  type: integer
+                warningCount:
+                  type: integer
+                infoCount:
+                  type: integer
+                truncated:
+                  type: boolean
+                droppedDiscrepancyCount:
+                  type: integer
+                  description: >
+                    Distinct post-cap findings accepted by the bounded FIFO deduplication
+                    cache. Deterministic and bounded-memory; an old dropped duplicate that
+                    has left the cache may be counted again, so this is not an exact count
+                    of every unique omitted fingerprint.
+                mismatches:
+                  type: array
+                  items:
+                    $ref: '#/components/schemas/ReconciliationDiscrepancy'
+                missingRecords:
+                  type: array
+                  items:
+                    $ref: '#/components/schemas/ReconciliationDiscrepancy'
+                duplicateEvents:
+                  type: array
+                  items:
+                    $ref: '#/components/schemas/ReconciliationDiscrepancy'
+                processingErrors:
+                  type: array
+                  items:
+                    $ref: '#/components/schemas/ReconciliationDiscrepancy'
+                discrepancies:
+                  type: array
+                  items:
+                    $ref: '#/components/schemas/ReconciliationDiscrepancy'
+    ReconciliationIssueType:
+      type: string
+      enum:
+        - MISSING_LEDGER_POSTING
+        - AMOUNT_MISMATCH
+        - CURRENCY_MISMATCH
+        - DUPLICATE_PROVIDER_REFERENCE
+        - ORPHAN_PROVIDER_EVENT
+        - FAILED_OR_INCOMPLETE_PROCESSING
+        - STALE_WEBHOOK
+        - WEBHOOK_PAYMENT_LINK_MISMATCH
+        - MISSING_PROVIDER_EVENT
+        - JOURNAL_SHAPE_MISMATCH
+        - LEDGER_BALANCE_MISMATCH
+        - INCOMPLETE_TERMINAL_PAYMENT
+    ReconciliationSeverity:
+      type: string
+      enum: [INFO, WARNING, CRITICAL]
+    ReconciliationDiscrepancy:
+      type: object
+      required:
+        - type
+        - severity
+        - details
+        - fingerprint
+      properties:
+        type:
+          $ref: '#/components/schemas/ReconciliationIssueType'
+        severity:
+          $ref: '#/components/schemas/ReconciliationSeverity'
+        paymentId:
+          type: string
+          format: uuid
+          nullable: true
+        webhookEventId:
+          type: string
+          format: uuid
+          nullable: true
+        accountId:
+          type: string
+          format: uuid
+          nullable: true
+        journalId:
+          type: string
+          format: uuid
+          nullable: true
+        providerReference:
+          type: string
+          nullable: true
+        details:
+          type: string
+          maxLength: 1000
+        evidence:
+          type: object
+          additionalProperties: true
+        fingerprint:
+          type: string
+    ReconciliationRunSummary:
+      type: object
+      required:
+        - id
+        - status
+        - trigger
+        - reportVersion
+        - asOf
+        - startedAt
+        - discrepancyCount
+      properties:
+        id:
+          type: string
+          format: uuid
+        status:
+          type: string
+          enum: [RUNNING, COMPLETED, FAILED]
+        trigger:
+          type: string
+          enum: [MANUAL, SCHEDULED]
+        requestedByUserId:
+          type: string
+          format: uuid
+          nullable: true
+        correlationId:
+          type: string
+        reportVersion:
+          type: string
+        asOf:
+          type: string
+          format: date-time
+        startedAt:
+          type: string
+          format: date-time
+        completedAt:
+          type: string
+          format: date-time
+          nullable: true
+        totalPaymentsExamined:
+          type: integer
+        totalWebhookEventsExamined:
+          type: integer
+        totalLedgerJournalsExamined:
+          type: integer
+        matchedRecords:
+          type: integer
+        discrepancyCount:
+          type: integer
+        criticalCount:
+          type: integer
+        warningCount:
+          type: integer
+        infoCount:
+          type: integer
+        truncated:
+          type: boolean
+        droppedDiscrepancyCount:
+          type: integer
+          description: >
+            Distinct post-cap findings accepted by the bounded FIFO deduplication cache.
+            Not an exact count of every unique omitted fingerprint once old duplicates
+            have left the cache.
+        failureReason:
+          type: string
+          nullable: true
+        createdAt:
+          type: string
+          format: date-time
+    ReconciliationRunExecutionResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: object
+          required: [runId, run, report, replayed]
+          properties:
+            runId:
+              type: string
+              format: uuid
+            run:
+              $ref: '#/components/schemas/ReconciliationRunSummary'
+            report:
+              $ref: '#/components/schemas/ReconciliationReport'
+            replayed:
+              type: boolean
+    ReconciliationReport:
+      type: object
+      required: [generatedAt, asOf, reportVersion, discrepancyCount, discrepancies]
+      properties:
+        generatedAt:
+          type: string
+          format: date-time
+        asOf:
+          type: string
+          format: date-time
+        reportVersion:
+          type: string
+        runId:
+          type: string
+          format: uuid
+        totalPaymentsExamined:
+          type: integer
+        totalWebhookEventsExamined:
+          type: integer
+        totalLedgerJournalsExamined:
+          type: integer
+        matchedRecords:
+          type: integer
+        mismatches:
+          type: array
+          items:
+            $ref: '#/components/schemas/ReconciliationDiscrepancy'
+        missingRecords:
+          type: array
+          items:
+            $ref: '#/components/schemas/ReconciliationDiscrepancy'
+        duplicateEvents:
+          type: array
+          items:
+            $ref: '#/components/schemas/ReconciliationDiscrepancy'
+        processingErrors:
+          type: array
+          items:
+            $ref: '#/components/schemas/ReconciliationDiscrepancy'
+        discrepancies:
+          type: array
+          items:
+            $ref: '#/components/schemas/ReconciliationDiscrepancy'
+        discrepancyCount:
+          type: integer
+        criticalCount:
+          type: integer
+        warningCount:
+          type: integer
+        infoCount:
+          type: integer
+        truncated:
+          type: boolean
+        droppedDiscrepancyCount:
+          type: integer
+          description: >
+            Distinct post-cap findings accepted by the bounded FIFO deduplication cache.
+            Not an exact count of every unique omitted fingerprint once old duplicates
+            have left the cache.
+    ReconciliationRunDetailResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: object
+          required: [run, report]
+          properties:
+            run:
+              $ref: '#/components/schemas/ReconciliationRunSummary'
+            report:
+              oneOf:
+                - $ref: '#/components/schemas/ReconciliationReport'
+                - type: 'null'
+    ReconciliationRunsResponse:
+      type: object
+      required: [data, pagination]
+      properties:
+        data:
+          type: object
+          required: [items]
+          properties:
+            items:
+              type: array
+              items:
+                $ref: '#/components/schemas/ReconciliationRunSummary'
+        pagination:
+          $ref: '#/components/schemas/Pagination'
+    ReconciliationDiscrepanciesResponse:
+      type: object
+      required: [data, pagination]
+      properties:
+        data:
+          type: object
+          required: [items]
+          properties:
+            items:
+              type: array
+              items:
+                $ref: '#/components/schemas/ReconciliationDiscrepancy'
+        pagination:
+          $ref: '#/components/schemas/Pagination'
   responses:
     ValidationError:
       description: Validation failed

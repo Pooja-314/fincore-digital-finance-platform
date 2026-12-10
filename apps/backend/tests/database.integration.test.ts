@@ -1,13 +1,16 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { createPrismaClient } from '../src/db/client.js';
 import { getAccountBalances, postLedgerJournal } from '../src/db/ledger.js';
+import { assertTestDatabase, requireTestDatabaseUrl } from './helpers/test-database.js';
 
 const NON_EXISTENT_CUSTOMER_ID = '00000000-0000-4000-8000-000000000099';
 const NON_EXISTENT_ACCOUNT_ID = '00000000-0000-4000-8000-000000000098';
 
+requireTestDatabaseUrl();
 const prisma = createPrismaClient();
 
 async function resetTestData(): Promise<void> {
+  await assertTestDatabase(prisma);
   // TRUNCATE resets tables cleanly in test isolation without triggering row-level immutability triggers.
   await prisma.$executeRawUnsafe(`
     TRUNCATE TABLE

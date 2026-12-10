@@ -53,3 +53,27 @@ logs/
 *.log
 tmp/
 temp/
+
+# Database dumps and backups
+*.dump
+*.backup
+*.pgdump
+*.sql.gz
+backups/
+
+# Private keys and certificates
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+id_rsa*
+id_ed25519*
+
+# Demo credentials (the real file lives outside the repository)
+demo-credentials*.json
+FinCoreDemo/
+
+# Local tooling and test reports
+.codex/
+test-results/

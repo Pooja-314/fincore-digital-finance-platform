@@ -88,7 +88,9 @@ export async function postLedgerJournal(
   prisma: PrismaClient,
   input: PostJournalInput,
 ): Promise<{ journalId: string; entryCount: number }> {
-  const result = await prisma.$transaction((tx) => postLedgerJournalInTx(tx, input));
+  const result = await prisma.$transaction((tx) => postLedgerJournalInTx(tx, input), {
+    maxWait: 10_000,
+  });
   return { journalId: result.journalId, entryCount: result.entryCount };
 }
 

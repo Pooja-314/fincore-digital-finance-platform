@@ -11,7 +11,7 @@ permissions:
 
 jobs:
   js-quality:
-    name: TypeScript, ESLint & Prettier
+    name: TypeScript, ESLint, Prettier & Frontend unit checks
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -26,6 +26,15 @@ jobs:
       - name: Install workspace dependencies
         run: npm ci
 
+      # Lint and typecheck both need these generated types, which are not committed.
+      - name: Generate Prisma client (no database connection)
+        run: npm run prisma:generate --workspace @fincore/backend
+        env:
+          DATABASE_URL: postgresql://ci_user:ci_only_password@127.0.0.1:5432/fincore_ci?schema=public
+
+      - name: Generate Next.js route types
+        run: npm exec --workspace @fincore/frontend -- next typegen
+
       - name: Check formatting
         run: npm run format:check
 
@@ -34,6 +43,22 @@ jobs:
 
       - name: Run TypeScript typecheck
         run: npm run typecheck
+
+      - name: Audit production dependencies
+        run: npm audit --omit=dev --audit-level=high
+
+      - name: Run frontend contract and session tests
+        run: node --test apps/frontend/tests/*.test.mjs
+
+      - name: Run database-free backend unit tests
+        run: npm run test --workspace @fincore/backend -- tests/auth-rate-limit.test.ts tests/env-config.test.ts tests/notification-ops.unit.test.ts tests/reconciliation-failure.unit.test.ts tests/test-database-guard.test.ts tests/webhook-errors.unit.test.ts
+        env:
+          DATABASE_URL: postgresql://ci_user:ci_only_password@127.0.0.1:5432/fincore_ci?schema=public
+
+      - name: Validate Prisma schema (no database connection)
+        run: npm run prisma:validate --workspace @fincore/backend
+        env:
+          DATABASE_URL: postgresql://ci_user:ci_only_password@127.0.0.1:5432/fincore_ci?schema=public
 
   python-quality:
     name: Python Analytics Service Checks
@@ -51,8 +76,21 @@ jobs:
       - name: Setup Python 3.13
         run: uv python install 3.13
 
-      - name: Sync dependencies
-        run: uv sync --frozen --dev || uv sync --dev
+      - name: Sync locked dependencies
+        run: uv sync --frozen --dev
 
       - name: Validate Python syntax
         run: uv run python -m compileall app tests
+
+      - name: Run analytics tests
+        run: |
+          mkdir -p test-results
+          uv run pytest -q --junitxml=test-results/pytest.xml
+
+      - name: Upload analytics test report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: analytics-pytest-results
+          path: apps/analytics-service/test-results/pytest.xml
+          if-no-files-found: ignore

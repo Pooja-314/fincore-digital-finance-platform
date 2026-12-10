@@ -6,23 +6,23 @@ import { createPrismaClient } from '../src/db/client.js';
 import { getAccountBalances, postLedgerJournal } from '../src/db/ledger.js';
 import { hashPassword } from '../src/lib/crypto.js';
 import { executeTransfer, type TransferResponseBody } from '../src/services/transfer.service.js';
+import { assertTestDatabase, requireTestDatabaseUrl } from './helpers/test-database.js';
 
 const testConfig = loadConfig({
   NODE_ENV: 'test',
   LOG_LEVEL: 'error',
   BACKEND_PORT: '4002',
-  DATABASE_URL:
-    process.env.DATABASE_URL ??
-    'postgresql://fincore_user:replace_with_local_postgres_password@127.0.0.1:5433/fincore_dev?schema=public',
+  DATABASE_URL: requireTestDatabaseUrl(),
   JWT_ACCESS_SECRET: 'test_access_secret_at_least_32_characters_long_0001',
   JWT_REFRESH_SECRET: 'test_refresh_secret_at_least_32_characters_long_0002',
   JWT_ACCESS_TTL: '15m',
   JWT_REFRESH_TTL: '7d',
   CORS_ALLOWED_ORIGINS: 'http://localhost:3000',
+  PAYMENT_WEBHOOK_SECRET: 'test_webhook_signing_secret_at_least_32_chars_0001',
 });
 
 const prisma = createPrismaClient();
-const app = createApp({ prisma, config: testConfig });
+let app = createApp({ prisma, config: testConfig });
 
 interface AuthPayload {
   data: {
@@ -32,6 +32,7 @@ interface AuthPayload {
 }
 
 async function resetAllTables(): Promise<void> {
+  await assertTestDatabase(prisma);
   await prisma.$executeRawUnsafe(`
     TRUNCATE TABLE
       transfers,
@@ -177,6 +178,8 @@ describe('FinCore Milestone 3 — Transfer Consistency Engine (Assessment 07)', 
 
   beforeEach(async () => {
     await resetAllTables();
+    // Each test gets a fresh process-local login rate-limit window.
+    app = createApp({ prisma, config: testConfig });
   });
 
   afterAll(async () => {

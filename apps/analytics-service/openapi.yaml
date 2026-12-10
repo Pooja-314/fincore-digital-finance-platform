@@ -1,0 +1,117 @@
+openapi: 3.1.0
+info:
+  title: FinCore Risk Analytics Service
+  version: 0.3.0
+  description: Deterministic transaction risk analysis and operations reporting.
+servers:
+  - url: http://localhost:8001
+paths:
+  /health:
+    get:
+      summary: Liveness probe
+      security: []
+      responses:
+        '200':
+          description: Service is live
+  /ready:
+    get:
+      summary: Readiness probe
+      security: []
+      responses:
+        '200':
+          description: Service is ready
+  /api/v1/risk/sample-dataset:
+    get:
+      summary: Return deterministic synthetic transactions
+      security:
+        - InternalServiceToken: []
+      responses:
+        '200':
+          description: Synthetic transaction events
+        '401':
+          description: Missing or invalid internal service token
+        '503':
+          description: Internal service token is not configured
+  /api/v1/risk/analyze:
+    post:
+      summary: Evaluate deterministic risk rules
+      security:
+        - InternalServiceToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RiskAnalysisRequest'
+      responses:
+        '200':
+          description: Explainable risk result
+        '401':
+          description: Missing or invalid internal service token
+        '422':
+          description: Invalid request
+        '503':
+          description: Internal service token is not configured
+  /api/v1/reports/operations:
+    post:
+      summary: Summarize transaction operations
+      security:
+        - InternalServiceToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OperationsReportRequest'
+      responses:
+        '200':
+          description: Operations report
+        '401':
+          description: Missing or invalid internal service token
+        '422':
+          description: Invalid request
+        '503':
+          description: Internal service token is not configured
+components:
+  securitySchemes:
+    InternalServiceToken:
+      type: apiKey
+      in: header
+      name: X-Internal-Service-Token
+  schemas:
+    TransactionEvent:
+      type: object
+      additionalProperties: false
+      required:
+        [transaction_id, account_id, counterparty_id, amount, currency_code, status, occurred_at]
+      properties:
+        transaction_id: { type: string, minLength: 1, maxLength: 120 }
+        account_id: { type: string, minLength: 1, maxLength: 120 }
+        counterparty_id: { type: string, minLength: 1, maxLength: 120 }
+        amount: { type: number, exclusiveMinimum: 0 }
+        currency_code: { type: string, pattern: '^[A-Z]{3}$' }
+        status: { type: string, enum: [POSTED, FAILED, REVERSED, PENDING] }
+        occurred_at: { type: string, format: date-time }
+    RiskAnalysisRequest:
+      type: object
+      additionalProperties: false
+      required: [transactions]
+      properties:
+        transactions:
+          type: array
+          minItems: 1
+          maxItems: 5000
+          items: { $ref: '#/components/schemas/TransactionEvent' }
+        thresholds:
+          type: object
+          description: Optional deterministic rule thresholds; omitted values use service defaults.
+    OperationsReportRequest:
+      type: object
+      additionalProperties: false
+      required: [transactions]
+      properties:
+        transactions:
+          type: array
+          minItems: 1
+          maxItems: 5000
+          items: { $ref: '#/components/schemas/TransactionEvent' }

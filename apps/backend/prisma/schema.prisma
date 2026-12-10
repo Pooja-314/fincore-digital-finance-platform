@@ -125,6 +125,76 @@ enum TransferStatus {
   REVERSED
 }
 
+enum PaymentStatus {
+  CREATED
+  PENDING
+  PROCESSING
+  SUCCEEDED
+  FAILED
+  CANCELLED
+}
+
+enum WebhookProcessingStatus {
+  RECEIVED
+  PROCESSED
+  FAILED
+  IGNORED
+}
+
+enum NotificationChannel {
+  EMAIL
+  SMS
+}
+
+enum NotificationStatus {
+  PENDING
+  SENT
+  FAILED
+}
+
+enum NotificationEventType {
+  PAYMENT_INITIATED
+  PAYMENT_SUCCEEDED
+  PAYMENT_FAILED
+  PAYMENT_REVERSED
+}
+
+// =============================================================================
+// J. Reconciliation Persistence (Milestone 4 Stage C — Assessment 08)
+// =============================================================================
+
+enum ReconciliationRunStatus {
+  RUNNING
+  COMPLETED
+  FAILED
+}
+
+enum ReconciliationTrigger {
+  MANUAL
+  SCHEDULED
+}
+
+enum ReconciliationSeverity {
+  INFO
+  WARNING
+  CRITICAL
+}
+
+enum ReconciliationIssueType {
+  MISSING_LEDGER_POSTING
+  AMOUNT_MISMATCH
+  CURRENCY_MISMATCH
+  DUPLICATE_PROVIDER_REFERENCE
+  ORPHAN_PROVIDER_EVENT
+  FAILED_OR_INCOMPLETE_PROCESSING
+  STALE_WEBHOOK
+  WEBHOOK_PAYMENT_LINK_MISMATCH
+  MISSING_PROVIDER_EVENT
+  JOURNAL_SHAPE_MISMATCH
+  LEDGER_BALANCE_MISMATCH
+  INCOMPLETE_TERMINAL_PAYMENT
+}
+
 // =============================================================================
 // A. Customer & Account Foundations
 // =============================================================================
@@ -142,6 +212,7 @@ model Currency {
   holds       AccountHold[]
   settlements SettlementRecord[]
   transfers   Transfer[]
+  payments    Payment[]
 
   @@map("currencies")
 }
@@ -180,8 +251,11 @@ model FinancialAccount {
   entries             LedgerEntry[]
   holds               AccountHold[]
   settlements         SettlementRecord[]
-  outgoingTransfers   Transfer[]         @relation("TransferSourceAccount")
-  incomingTransfers   Transfer[]         @relation("TransferDestinationAccount")
+  outgoingTransfers   Transfer[]           @relation("TransferSourceAccount")
+  incomingTransfers   Transfer[]           @relation("TransferDestinationAccount")
+  payments            Payment[]            @relation("PaymentTargetAccount")
+  clearingPayments    Payment[]            @relation("PaymentClearingAccount")
+  notifications       NotificationOutbox[]
 
   @@index([customerId])
   @@index([currencyCode, status])
@@ -215,6 +289,7 @@ model LedgerJournal {
   settlements         SettlementRecord[]
   transfer            Transfer?          @relation("TransferJournal")
   reversedTransfer    Transfer?          @relation("TransferReversalJournal")
+  payment             Payment?
 
   @@index([status, postedAt])
   @@index([correlationId])
@@ -342,6 +417,7 @@ model IdempotencyKey {
 
   journal  LedgerJournal?
   transfer Transfer?
+  payment  Payment?
 
   @@unique([scope, key])
   @@index([expiresAt])
@@ -419,6 +495,7 @@ model AuthUser {
   customer  Customer?        @relation(fields: [customerId], references: [id], onDelete: Restrict)
   sessions  RefreshSession[]
   transfers Transfer[]
+  payments  Payment[]
 
   @@index([role, isActive])
   @@map("auth_users")
@@ -477,4 +554,170 @@ model Transfer {
   @@index([destinationAccountId, createdAt])
   @@index([status, createdAt])
   @@map("transfers")
+}
+
+// =============================================================================
+// I. Payment Integrations, Webhooks & Notification Outbox (Milestone 4 / Assessment 08)
+// =============================================================================
+
+model Payment {
+  id                String        @id @default(uuid()) @db.Uuid
+  referenceId       String        @unique @map("reference_id") @db.VarChar(120)
+  idempotencyKeyId  String        @unique @map("idempotency_key_id") @db.Uuid
+  accountId         String        @map("account_id") @db.Uuid
+  clearingAccountId String        @map("clearing_account_id") @db.Uuid
+  initiatedByUserId String        @map("initiated_by_user_id") @db.Uuid
+  providerName      String        @map("provider_name") @db.VarChar(80)
+  providerReference String?       @map("provider_reference") @db.VarChar(160)
+  amountMinor       BigInt        @map("amount_minor")
+  currencyCode      String        @map("currency_code") @db.Char(3)
+  status            PaymentStatus @default(CREATED)
+  journalId         String?       @unique @map("journal_id") @db.Uuid
+  failureReason     String?       @map("failure_reason") @db.VarChar(500)
+  description       String        @db.VarChar(500)
+  correlationId     String        @map("correlation_id") @db.VarChar(120)
+  succeededAt       DateTime?     @map("succeeded_at") @db.Timestamptz(6)
+  failedAt          DateTime?     @map("failed_at") @db.Timestamptz(6)
+  cancelledAt       DateTime?     @map("cancelled_at") @db.Timestamptz(6)
+  createdAt         DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime      @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  idempotencyKey  IdempotencyKey   @relation(fields: [idempotencyKeyId], references: [id], onDelete: Restrict)
+  account         FinancialAccount @relation("PaymentTargetAccount", fields: [accountId], references: [id], onDelete: Restrict)
+  clearingAccount FinancialAccount @relation("PaymentClearingAccount", fields: [clearingAccountId], references: [id], onDelete: Restrict)
+  initiatedByUser AuthUser         @relation(fields: [initiatedByUserId], references: [id], onDelete: Restrict)
+  currency        Currency         @relation(fields: [currencyCode], references: [code], onDelete: Restrict)
+  journal         LedgerJournal?   @relation(fields: [journalId], references: [id], onDelete: Restrict)
+  webhookEvents   WebhookEvent[]
+
+  @@unique([providerName, providerReference])
+  @@index([accountId, createdAt])
+  @@index([status, createdAt])
+  @@map("payments")
+}
+
+model WebhookEvent {
+  id                String                  @id @default(uuid()) @db.Uuid
+  providerName      String                  @map("provider_name") @db.VarChar(80)
+  externalEventId   String                  @map("external_event_id") @db.VarChar(160)
+  eventType         String                  @map("event_type") @db.VarChar(80)
+  paymentId         String?                 @map("payment_id") @db.Uuid
+  providerReference String?                 @map("provider_reference") @db.VarChar(160)
+  amountMinor       BigInt?                 @map("amount_minor")
+  currencyCode      String?                 @map("currency_code") @db.Char(3)
+  eventTimestamp    DateTime                @map("event_timestamp") @db.Timestamptz(6)
+  payloadHash       String                  @map("payload_hash") @db.Char(64)
+  payload           Json                    @db.JsonB
+  processingStatus  WebhookProcessingStatus @default(RECEIVED) @map("processing_status")
+  attemptCount      Int                     @default(0) @map("attempt_count")
+  lastError         String?                 @map("last_error") @db.VarChar(500)
+  processedAt       DateTime?               @map("processed_at") @db.Timestamptz(6)
+  createdAt         DateTime                @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime                @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  payment Payment? @relation(fields: [paymentId], references: [id], onDelete: Restrict)
+
+  @@unique([providerName, externalEventId])
+  @@index([providerName, providerReference])
+  @@index([processingStatus, createdAt])
+  @@map("webhook_events")
+}
+
+model NotificationOutbox {
+  id                 String                @id @default(uuid()) @db.Uuid
+  deduplicationKey   String                @unique @map("deduplication_key") @db.VarChar(180)
+  eventType          NotificationEventType @map("event_type")
+  channel            NotificationChannel
+  recipientAccountId String                @map("recipient_account_id") @db.Uuid
+  resourceType       String                @map("resource_type") @db.VarChar(80)
+  resourceId         String                @map("resource_id") @db.VarChar(120)
+  status             NotificationStatus    @default(PENDING)
+  deliveryMode       String                @default("MOCK") @map("delivery_mode") @db.VarChar(32)
+  attemptCount       Int                   @default(0) @map("attempt_count")
+  maxAttempts        Int                   @default(3) @map("max_attempts")
+  lastError          String?               @map("last_error") @db.VarChar(500)
+  nextRetryAt        DateTime?             @map("next_retry_at") @db.Timestamptz(6)
+  lockedUntil        DateTime?             @map("locked_until") @db.Timestamptz(6)
+  processingStartedAt DateTime?            @map("processing_started_at") @db.Timestamptz(6)
+  sentAt             DateTime?             @map("sent_at") @db.Timestamptz(6)
+  // Explicit terminal marker. `FAILED` + no marker = retry scheduled; the marker
+  // distinguishes an exhausted/permanent failure from a row awaiting retry.
+  deadLetteredAt     DateTime?             @map("dead_lettered_at") @db.Timestamptz(6)
+  payload            Json                  @default("{}") @db.JsonB
+  correlationId      String                @map("correlation_id") @db.VarChar(120)
+  createdAt          DateTime              @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt          DateTime              @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  recipientAccount FinancialAccount @relation(fields: [recipientAccountId], references: [id], onDelete: Restrict)
+
+  @@index([status, nextRetryAt])
+  @@index([status, nextRetryAt, lockedUntil], map: "notification_outbox_claim_idx")
+  @@index([resourceType, resourceId])
+  @@map("notification_outbox")
+}
+
+// =============================================================================
+// J. Reconciliation Persistence (Milestone 4 Stage C — Assessment 08)
+// =============================================================================
+//
+// Completed runs and their discrepancies are immutable snapshots. They hold
+// plain UUID references (no foreign keys) to payments, webhooks, accounts and
+// journals so historical evidence survives source-row retention. Only the
+// discrepancy -> run relationship is enforced with a foreign key.
+
+model ReconciliationRun {
+  id                     String                  @id @default(uuid()) @db.Uuid
+  status                 ReconciliationRunStatus @default(RUNNING)
+  trigger                ReconciliationTrigger   @map("trigger")
+  requestedByUserId      String?                 @map("requested_by_user_id") @db.Uuid
+  correlationId          String                  @map("correlation_id") @db.VarChar(120)
+  reportVersion          String                  @map("report_version") @db.VarChar(32)
+  asOf                   DateTime                @map("as_of") @db.Timestamptz(6)
+  startedAt              DateTime                @default(now()) @map("started_at") @db.Timestamptz(6)
+  completedAt            DateTime?               @map("completed_at") @db.Timestamptz(6)
+  totalPaymentsExamined  Int                     @default(0) @map("total_payments_examined")
+  totalWebhookEventsExamined Int                 @default(0) @map("total_webhook_events_examined")
+  totalLedgerJournalsExamined Int                 @default(0) @map("total_ledger_journals_examined")
+  matchedRecords         Int                     @default(0) @map("matched_records")
+  discrepancyCount       Int                     @default(0) @map("discrepancy_count")
+  criticalCount          Int                     @default(0) @map("critical_count")
+  warningCount           Int                     @default(0) @map("warning_count")
+  infoCount              Int                     @default(0) @map("info_count")
+  truncated              Boolean                 @default(false)
+  droppedDiscrepancyCount Int                    @default(0) @map("dropped_discrepancy_count")
+  failureReason          String?                 @map("failure_reason") @db.VarChar(500)
+  idempotencyKeyHash     String?                 @unique @map("idempotency_key_hash") @db.Char(64)
+  createdAt              DateTime                @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  discrepancies ReconciliationDiscrepancy[]
+
+  @@index([status, startedAt])
+  @@index([trigger, startedAt])
+  @@index([correlationId])
+  @@map("reconciliation_runs")
+}
+
+model ReconciliationDiscrepancy {
+  id                String                   @id @default(uuid()) @db.Uuid
+  runId             String                   @map("run_id") @db.Uuid
+  type              ReconciliationIssueType
+  severity          ReconciliationSeverity
+  paymentId         String?                  @map("payment_id") @db.Uuid
+  webhookEventId    String?                  @map("webhook_event_id") @db.Uuid
+  accountId         String?                  @map("account_id") @db.Uuid
+  journalId         String?                  @map("journal_id") @db.Uuid
+  providerReference String?                  @map("provider_reference") @db.VarChar(160)
+  details           String                   @db.VarChar(1000)
+  evidence          Json                     @default("{}") @db.JsonB
+  fingerprint       String                   @db.Char(64)
+  createdAt         DateTime                 @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  run ReconciliationRun @relation(fields: [runId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+
+  @@unique([runId, fingerprint])
+  @@index([runId, severity, type])
+  @@index([runId, createdAt, id])
+  @@index([paymentId])
+  @@index([providerReference])
+  @@map("reconciliation_discrepancies")
 }

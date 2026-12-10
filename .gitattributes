@@ -1,0 +1,20 @@
+# Store and check out text as LF on every platform. Prisma checksums migration files,
+# so a CRLF checkout would make already-applied migrations look modified.
+* text=auto eol=lf
+*.sql text eol=lf
+
+# Windows command scripts require CRLF.
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+# Never normalize binary files.
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.ico binary
+*.webp binary
+*.pdf binary
+*.zip binary
+*.woff binary
+*.woff2 binary

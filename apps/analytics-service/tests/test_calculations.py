@@ -111,6 +111,27 @@ def test_statement_aggregation_and_reconciliation() -> None:
     assert mismatched.discrepancy == Decimal("-0.01")
 
 
+def test_custom_precision_validation_and_reconciliation_tolerance() -> None:
+    assert quantize_currency("1.23456", "USD", custom_precision=4) == Decimal("1.2346")
+    with pytest.raises(FinancialCalculationError):
+        quantize_currency("1", "USD", custom_precision=True)
+    with pytest.raises(FinancialCalculationError):
+        quantize_currency("1", "USD", custom_precision=7)
+
+    within_tolerance = reconcile_totals("10.00", "10.03", "USD", tolerance="0.03")
+    outside_tolerance = reconcile_totals("10.00", "10.04", "USD", tolerance="0.03")
+    assert within_tolerance.is_reconciled is True
+    assert within_tolerance.discrepancy == Decimal("0.03")
+    assert outside_tolerance.is_reconciled is False
+
+
+def test_statement_rejects_currency_mismatch_and_invalid_direction() -> None:
+    with pytest.raises(FinancialCalculationError, match="does not match"):
+        aggregate_statement([StatementEntry("CREDIT", "1.00", "EUR")], "USD")
+    with pytest.raises(FinancialCalculationError, match="Invalid entry direction"):
+        aggregate_statement([StatementEntry("TRANSFER", "1.00", "USD")], "USD")
+
+
 def test_deterministic_calculation_benchmark() -> None:
     bench = run_calculation_benchmark(iterations=1000)
     assert bench.iterations == 1000

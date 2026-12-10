@@ -11,6 +11,11 @@
     "apps/frontend",
     "apps/backend"
   ],
+  "overrides": {
+    "next": {
+      "postcss": "8.5.34"
+    }
+  },
   "scripts": {
     "lint": "eslint .",
     "format": "prettier --write .",

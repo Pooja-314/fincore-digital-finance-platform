@@ -1,8 +1,2 @@
-node_modules/
-.next/
-dist/
-build/
-coverage/
-package-lock.json
-apps/analytics-service/.venv/
-apps/analytics-service/__pycache__/
+# Existing continuity handoff is user-owned, untracked work and is reviewed separately.
+docs/project-status/handoff.md

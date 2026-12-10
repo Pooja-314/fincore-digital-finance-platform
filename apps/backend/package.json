@@ -5,10 +5,15 @@
   "description": "FinCore Primary Business API (Node.js, Express, TypeScript, Prisma ORM)",
   "type": "module",
   "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "start": "node --enable-source-maps dist/main.js",
+    "dev": "npm run build && node --enable-source-maps dist/main.js",
     "typecheck": "tsc --noEmit",
     "prisma:validate": "prisma validate",
     "prisma:generate": "prisma generate",
     "prisma:migrate:deploy": "prisma migrate deploy",
+    "demo:provision": "node --env-file=../../.env dist/scripts/provision-demo.js",
+    "demo:verify": "node --env-file=../../.env scripts/verify-demo.mjs",
     "test": "vitest run"
   },
   "dependencies": {
