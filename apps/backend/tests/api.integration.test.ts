@@ -323,7 +323,9 @@ describe('FinCore Milestone 2 — Authentication, Authorization/RBAC & Core REST
       const email = 'logout.scope@fincore.example';
       const first = (await registerTestCustomer(email, 'Logout Scope')).tokens.refreshToken;
       const other = await registerTestCustomer('logout.other@fincore.example', 'Logout Other');
-      const loginRes = await request(app)
+      // A separate app instance has its own login limiter. This file's shared app already
+      // uses all five logins allowed per window, and the RBAC tests need the last one.
+      const loginRes = await request(createApp({ prisma, config: testConfig }))
         .post('/api/v1/auth/login')
         .send({ email, password: 'StrongPassword!123' })
         .expect(200);
