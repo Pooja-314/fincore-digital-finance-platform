@@ -16,9 +16,9 @@ Compose does not apply Prisma migrations. Use only the isolated `fincore-local` 
 FinCore/
 ├── .github/workflows/          # GitHub Actions CI baseline
 ├── apps/
-│   ├── frontend/               # Next.js App Router, React, TypeScript, Tailwind CSS, TanStack Query
+│   ├── frontend/               # Next.js App Router, React, TypeScript, TanStack Query
 │   ├── backend/                # Node.js, Express, TypeScript, Prisma ORM (Primary Business API)
-│   └── analytics-service/      # Python 3, FastAPI, Pydantic, pytest (Risk, Calculations, AI/Retrieval)
+│   └── analytics-service/      # Python 3, FastAPI, Pydantic, pytest (Risk, Calculations)
 ├── docs/
 │   ├── architecture/           # System architecture, service ownership, DB principles, risks & ADRs
 │   ├── assessments/            # 15-assessment traceability matrix with AI & Agentic extensions
@@ -45,8 +45,8 @@ npm exec --workspace @fincore/frontend -- next typegen
 npm run format:check
 npm run lint
 npm run typecheck --workspaces --if-present
-node --test apps/frontend/tests/assessment01-api.test.mjs
-npm --workspace @fincore/backend test -- tests/auth-rate-limit.test.ts tests/env-config.test.ts tests/notification-ops.unit.test.ts tests/reconciliation-failure.unit.test.ts tests/test-database-guard.test.ts tests/webhook-errors.unit.test.ts
+node --test "apps/frontend/tests/*.test.mjs"
+npm --workspace @fincore/backend test -- unit.test auth-rate-limit env-config test-database-guard
 
 # Python service environment validation
 cd apps/analytics-service && uv sync --frozen --dev && uv run python -m compileall app tests && uv run pytest tests/test_calculations.py -q
@@ -77,4 +77,6 @@ Remove-Item Env:UV_PROJECT_ENVIRONMENT
 - [Risks, Technical Decisions & ADRs](docs/architecture/risks-and-adrs.md)
 - [Assessment Traceability Matrix (Assessments 01–15)](docs/assessments/traceability-matrix.md)
 - [Environment & Dependency Verification](docs/environment/dependency-verification.md)
+- [API contract (OpenAPI)](docs/contracts/openapi.yaml) and [Postman collection](docs/postman/README.md)
+- [Incidents & recovery drills](docs/incidents/README.md)
 - [Submission Evidence](docs/submission-evidence/README.md)

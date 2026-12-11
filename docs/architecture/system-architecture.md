@@ -1,5 +1,7 @@
 # FinCore — System Architecture
 
+> **Status, 10 December 2026.** This document mixes built and planned parts. Not implemented yet: Redis use of any kind (the container runs but nothing connects to it), backend calls to the analytics service, Tailwind CSS, operator screens, and all AI features. Payment and notification providers are mocks. FinCore has no public deployment and no HTTPS.
+
 ## 1. Purpose & Simulation Scope
 
 FinCore is a simulated Digital Wallet, Ledger, and Payment Processing Platform designed to satisfy all 15 mandatory assessments and their integrated AI & Agentic Engineering extensions from the **FinCore Project 02 Assessment Handbook**.
@@ -11,14 +13,14 @@ FinCore is a simulated Digital Wallet, Ledger, and Payment Processing Platform d
 
 ```mermaid
 flowchart LR
-    User["Customer / Operator Browser"] -->|HTTPS / REST JSON| FE["@fincore/frontend\n(Next.js App Router, React, TS, Tailwind, TanStack Query)"]
+    User["Customer / Operator Browser"] -->|HTTP, local only| FE["@fincore/frontend\n(Next.js App Router, React, TS, Tailwind, TanStack Query)"]
     FE -->|"/api/v1 (JWT / Session)"| BE["@fincore/backend\n(Node.js, Express, TS, Prisma ORM)"]
     BE -->|"ACID Transactions (Sole Writer)"| PG[("PostgreSQL 16\nSystem of Record")]
-    BE -->|"Cache, Rate Limits, Job Queues"| RD[("Redis 7")]
-    BE -->|"Internal Authenticated HTTP"| PY["fincore-analytics-service\n(Python 3, FastAPI, Pydantic)"]
-    BE -->|"Sandbox Webhooks & APIs"| PAY["Sandbox Payment &\nNotification Providers"]
-    PY -->|"Provider-Agnostic OpenAI-Compatible API"| LLM["Configurable LLM Provider\n(Mock / Local / Hosted)"]
-    PY -.->|"Read-Only / Scoped Retrieval"| PG
+    BE -->|"Planned: cache, rate limits"| RD[("Redis 7")]
+    BE -->|"Planned: internal HTTP"| PY["fincore-analytics-service\n(Python 3, FastAPI, Pydantic)"]
+    BE -->|"Mock adapters & signed webhooks"| PAY["Sandbox Payment &\nNotification Providers"]
+    PY -->|"Planned: LLM calls"| LLM["Configurable LLM Provider\n(Mock / Local / Hosted)"]
+    PY -.->|"Planned: retrieval"| PG
 ```
 
 ### Core Architectural Invariants
@@ -34,6 +36,8 @@ flowchart LR
 9. **Operational Readiness & Structured Logging:** Every service exposes `/health` (liveness) and `/ready` (dependency readiness) endpoints and emits structured JSON logs with correlation/request IDs and strict PII/secret redaction.
 
 ## 3. Provider-Agnostic AI & Agentic Architecture Principles
+
+> **Design only, not implemented.** FinCore has no AI assistant, LLM calls, retrieval, AI tools, or approval workflow yet. This section describes the intended design.
 
 AI and Agentic capabilities are integrated across FinCore's assessments as first-class engineering extensions—not bolt-on demos.
 

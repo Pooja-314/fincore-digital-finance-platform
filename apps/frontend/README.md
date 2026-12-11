@@ -1,33 +1,59 @@
 # `@fincore/frontend`
 
-Customer wallet web application built with Next.js App Router, React, TypeScript, and TanStack Query.
+The FinCore web application: a wallet for customers and an operations console for staff. Built with Next.js App Router, React, TypeScript, Tailwind CSS, TanStack Query, React Hook Form, Zod, Recharts, and Lucide icons.
+
+FinCore is an educational financial simulation. No real money or banking services are involved.
 
 ## Run locally
 
-Set `NEXT_PUBLIC_FINCORE_API_URL` to the backend origin if it is not `http://localhost:4000`, then run:
+The backend must be running and must allow this origin through `CORS_ALLOWED_ORIGINS`, which by default means port 3000. If it is not at `http://localhost:4000`, set `NEXT_PUBLIC_FINCORE_API_URL` **before building**, because it is compiled into the pages.
 
 ```bash
 npm install
 npm run dev --workspace @fincore/frontend
 ```
 
-The backend must be reachable at that origin and allow the frontend origin through `CORS_ALLOWED_ORIGINS`. Customer accounts must already exist in the backend; the frontend uses the backend's existing login flow.
+## Screens
 
-## Implemented customer flows
+| Path                       | Who              | What                                                                  |
+| -------------------------- | ---------------- | --------------------------------------------------------------------- |
+| `/login`, `/register`      | Anyone           | Sign in, or create a customer account (which starts without a wallet) |
+| `/dashboard`               | Customer         | Balance, money in and out, recent activity                            |
+| `/accounts`, `/accounts/…` | Customer         | Wallets, balances, and ledger entries                                 |
+| `/transfers`               | Customer         | Send money: form, confirmation, receipt                               |
+| `/payments`                | Customer         | Simulated deposits and their status                                   |
+| `/transactions`            | Customer         | All activity, with filters                                            |
+| `/ops`                     | Staff            | Service status, discrepancies, recent runs                            |
+| `/ops/reconciliation`      | Analysts, admins | Live report, saved runs, and running a new one                        |
+| `/ops/activity`            | Staff            | Every ledger posting and payment                                      |
+| `/ops/notifications`       | Staff            | Notifications that could not be delivered                             |
 
-- Login, access-token refresh, and refresh-session logout through `/api/v1/auth/*`.
-- Account listing and ledger-derived balance reads through `/api/v1/accounts`.
-- Paginated posted transaction history through `/api/v1/transactions`.
-- Atomic transfer creation through `POST /api/v1/transfers` with a stable `Idempotency-Key` for retries.
-- Synthetic-data notice, validation, loading, error, empty, and success states.
+## How it fits together
 
-Amounts are parsed and formatted as integer minor units according to the currency precision returned by the backend. The transfer form requires the recipient account UUID because that is the identifier accepted by the current transfer contract.
+- `src/lib/api.ts` is the only code that calls the API. It attaches and refreshes tokens.
+- `src/lib/session.tsx` holds who is signed in, and `src/lib/queries.ts` holds every read.
+- `src/lib/finance.ts` derives the dashboard figures. Nothing is estimated: amounts stay in integer minor units, currencies are never added together, and charts use only records the API returned.
+- `src/components/ui/` is the design system. Colors and type are defined in `src/app/globals.css`.
 
-The backend does not currently expose a transfer lookup endpoint. The UI displays the authoritative transfer result returned by transfer creation; later activity comes from the transaction-history endpoint.
+## Security
 
-Access and refresh tokens are held in browser `sessionStorage` because the current backend returns token JSON and does not set an HttpOnly cookie. This keeps the session scoped to the browser tab, but JavaScript can read the tokens. The frontend never connects directly to PostgreSQL or Redis and contains no backend secrets.
+- **The backend decides access.** Hiding a page from the wrong role is only a convenience.
+- **Duplicate submissions:** every transfer, deposit, and reconciliation run has an `Idempotency-Key`. Retrying an unchanged request reuses it.
+- **Tokens** are kept in `sessionStorage`, because the API returns them as JSON rather than in an HttpOnly cookie. They last only as long as the tab, but a script running on the page could read them.
+- **Saved recipients** (a name and an account ID) stay in the browser's `localStorage`.
 
-## Contract references
+## Tests
 
-- Backend route and response implementations: `apps/backend/src/routes/` and `apps/backend/src/services/auth.service.ts` / `transfer.service.ts`.
-- Published API contract: `docs/contracts/openapi.yaml`.
+```bash
+node --test "apps/frontend/tests/*.test.mjs"
+```
+
+`e2e/` holds browser tests that run against a mock API with invented data. They show how the screens behave and prove nothing about the backend. Instructions are in `e2e/run.mjs`.
+
+## Known limits
+
+- A recipient is chosen by account ID, because the API has no recipient directory.
+- The API has no list of transfers, so "Recent transfers" comes from ledger transactions.
+- Search covers only the page of activity being shown.
+- A deposit stays pending until a signed sandbox webhook confirms it.
+- There is no AI assistant.

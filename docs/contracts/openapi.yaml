@@ -17,6 +17,7 @@ security:
 paths:
   /health:
     get:
+      operationId: getHealth
       summary: Liveness probe
       security: []
       responses:
@@ -24,6 +25,7 @@ paths:
           description: Service process is alive
   /ready:
     get:
+      operationId: getReady
       summary: Readiness probe (verifies PostgreSQL connectivity)
       security: []
       responses:
@@ -37,6 +39,7 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
   /api/v1/auth/register:
     post:
+      operationId: postAuthRegister
       summary: Register a new customer account (always assigns CUSTOMER role; does not cache tokens in idempotency records)
       security: []
       requestBody:
@@ -68,6 +71,7 @@ paths:
           $ref: '#/components/responses/ConflictError'
   /api/v1/auth/login:
     post:
+      operationId: postAuthLogin
       summary: Authenticate user and issue JWT access token + opaque refresh session
       security: []
       requestBody:
@@ -87,10 +91,24 @@ paths:
       responses:
         '200':
           description: Authentication succeeded
+        '400':
+          $ref: '#/components/responses/ValidationError'
         '401':
           $ref: '#/components/responses/UnauthorizedError'
+        '429':
+          description: Too many login attempts from this address (LOGIN_RATE_LIMITED)
+          headers:
+            Retry-After:
+              description: Seconds until another attempt is allowed
+              schema:
+                type: integer
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
   /api/v1/auth/refresh:
     post:
+      operationId: postAuthRefresh
       summary: Rotate refresh session and issue a new access/refresh token pair
       security: []
       requestBody:
@@ -111,6 +129,7 @@ paths:
           $ref: '#/components/responses/UnauthorizedError'
   /api/v1/auth/logout:
     post:
+      operationId: postAuthLogout
       summary: Revoke refresh session
       security: []
       requestBody:
@@ -129,6 +148,7 @@ paths:
           description: Session revoked (idempotent)
   /api/v1/auth/me:
     get:
+      operationId: getAuthMe
       summary: Retrieve authenticated user identity and linked customer summary
       responses:
         '200':
@@ -137,6 +157,7 @@ paths:
           $ref: '#/components/responses/UnauthorizedError'
   /api/v1/customers/me:
     get:
+      operationId: getCustomersMe
       summary: Retrieve authenticated customer profile
       responses:
         '200':
@@ -146,6 +167,7 @@ paths:
         '403':
           $ref: '#/components/responses/ForbiddenError'
     patch:
+      operationId: patchCustomersMe
       summary: Update authenticated customer profile (supports Idempotency-Key)
       parameters:
         - $ref: '#/components/parameters/IdempotencyKeyOptional'
@@ -175,6 +197,7 @@ paths:
           $ref: '#/components/responses/ConflictError'
   /api/v1/admin/customers:
     get:
+      operationId: getAdminCustomers
       summary: Paginated customer directory (ADMIN role only)
       parameters:
         - $ref: '#/components/parameters/Page'
@@ -188,6 +211,7 @@ paths:
           $ref: '#/components/responses/ForbiddenError'
   /api/v1/admin/notifications/dead-letters:
     get:
+      operationId: getAdminNotificationsDeadLetters
       summary: Paginated read-only notification dead-letter inspection (ADMIN, SUPPORT, or RISK_ANALYST)
       parameters:
         - name: page
@@ -213,6 +237,7 @@ paths:
           $ref: '#/components/responses/ForbiddenError'
   /api/v1/accounts:
     get:
+      operationId: getAccounts
       summary: List financial accounts (customers see only their own accounts)
       parameters:
         - $ref: '#/components/parameters/Page'
@@ -241,6 +266,7 @@ paths:
           $ref: '#/components/responses/ForbiddenError'
   /api/v1/accounts/{accountId}:
     get:
+      operationId: getAccountsByAccountId
       summary: Retrieve account details and computed posted/available balances in minor units
       parameters:
         - $ref: '#/components/parameters/AccountId'
@@ -255,6 +281,7 @@ paths:
           $ref: '#/components/responses/NotFoundError'
   /api/v1/accounts/{accountId}/ledger-entries:
     get:
+      operationId: getAccountsByAccountIdLedgerEntries
       summary: Read-only paginated ledger entries for an account (ownership/RBAC enforced)
       parameters:
         - $ref: '#/components/parameters/AccountId'
@@ -276,6 +303,7 @@ paths:
           $ref: '#/components/responses/NotFoundError'
   /api/v1/transactions:
     get:
+      operationId: getTransactions
       summary: Read-only paginated transaction/journal history (scoped to caller ownership)
       parameters:
         - $ref: '#/components/parameters/Page'
@@ -306,6 +334,7 @@ paths:
           $ref: '#/components/responses/NotFoundError'
   /api/v1/transfers:
     post:
+      operationId: postTransfers
       summary: Execute an atomic, concurrency-safe, transactionally idempotent wallet transfer
       parameters:
         - name: Idempotency-Key
@@ -343,6 +372,10 @@ paths:
       responses:
         '201':
           description: Transfer completed atomically (or replayed with X-Idempotency-Replayed header)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TransferResponse'
         '400':
           $ref: '#/components/responses/ValidationError'
         '401':
@@ -359,8 +392,35 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+  /api/v1/transfers/{transferId}:
+    get:
+      operationId: getTransfersByTransferId
+      summary: Retrieve one transfer (either party, or SUPPORT, RISK_ANALYST, ADMIN)
+      parameters:
+        - name: transferId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: The transfer
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TransferResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
   /api/v1/transfers/{transferId}/reverse:
     post:
+      operationId: postTransfersByTransferIdReverse
       summary: Atomically reverse a COMPLETED transfer via compensating reversal journal (ADMIN only; verifies recipient available balance)
       parameters:
         - name: transferId
@@ -386,6 +446,10 @@ paths:
       responses:
         '200':
           description: Transfer reversed atomically (or replayed with X-Idempotency-Replayed header)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TransferResponse'
         '401':
           $ref: '#/components/responses/UnauthorizedError'
         '403':
@@ -402,6 +466,7 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
   /api/v1/payments:
     post:
+      operationId: postPayments
       summary: Initiate a labeled MOCK_SANDBOX payment (requires Idempotency-Key; outbound provider delivery is at-least-once with a stable idempotency key)
       parameters:
         - name: Idempotency-Key
@@ -465,6 +530,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
     get:
+      operationId: getPayments
       summary: List payments (customers are scoped to their own accounts; privileged roles may list all)
       parameters:
         - $ref: '#/components/parameters/Page'
@@ -488,6 +554,7 @@ paths:
           $ref: '#/components/responses/ForbiddenError'
   /api/v1/payments/{paymentId}:
     get:
+      operationId: getPaymentsByPaymentId
       summary: Fetch one payment with an explicit public field projection (ownership/RBAC enforced)
       parameters:
         - name: paymentId
@@ -511,6 +578,7 @@ paths:
           $ref: '#/components/responses/NotFoundError'
   /api/v1/webhooks/{provider}:
     post:
+      operationId: postWebhooksByProvider
       summary: HMAC-SHA256 verified sandbox provider webhook (no user bearer token; payload-hash bound and replay protected)
       security: []
       parameters:
@@ -604,6 +672,7 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
   /api/v1/admin/reconciliation:
     get:
+      operationId: getAdminReconciliation
       summary: Read-only payment/webhook/ledger reconciliation report (ADMIN or RISK_ANALYST)
       responses:
         '200':
@@ -618,6 +687,7 @@ paths:
           $ref: '#/components/responses/ForbiddenError'
   /api/v1/admin/reconciliation/run:
     post:
+      operationId: postAdminReconciliationRun
       summary: Run reconciliation and persist an immutable snapshot (ADMIN or RISK_ANALYST)
       description: >
         Computes a bounded, repeatable-read reconciliation snapshot, persists the run and
@@ -650,6 +720,7 @@ paths:
           $ref: '#/components/responses/ConflictError'
   /api/v1/admin/reconciliation/runs:
     get:
+      operationId: getAdminReconciliationRuns
       summary: List persisted reconciliation runs (ADMIN or RISK_ANALYST)
       parameters:
         - $ref: '#/components/parameters/Page'
@@ -667,6 +738,7 @@ paths:
           $ref: '#/components/responses/ForbiddenError'
   /api/v1/admin/reconciliation/runs/{runId}:
     get:
+      operationId: getAdminReconciliationRunsByRunId
       summary: Retrieve a persisted reconciliation run and report (ADMIN or RISK_ANALYST)
       parameters:
         - $ref: '#/components/parameters/RunId'
@@ -687,6 +759,7 @@ paths:
           $ref: '#/components/responses/NotFoundError'
   /api/v1/admin/reconciliation/runs/{runId}/discrepancies:
     get:
+      operationId: getAdminReconciliationRunsByRunIdDiscrepancies
       summary: List persisted discrepancies for a run (ADMIN or RISK_ANALYST)
       parameters:
         - $ref: '#/components/parameters/RunId'
@@ -915,6 +988,66 @@ components:
         createdAt:
           type: string
           format: date-time
+    Transfer:
+      type: object
+      required:
+        - id
+        - referenceId
+        - sourceAccountId
+        - destinationAccountId
+        - amountMinor
+        - currencyCode
+        - status
+        - journalId
+        - reversalJournalId
+        - description
+        - correlationId
+        - createdAt
+      properties:
+        id:
+          type: string
+          format: uuid
+        referenceId:
+          type: string
+        sourceAccountId:
+          type: string
+          format: uuid
+        destinationAccountId:
+          type: string
+          format: uuid
+        amountMinor:
+          type: string
+          pattern: '^[1-9]\d{0,17}$'
+          description: Integer minor units (for example cents) as a string
+        currencyCode:
+          type: string
+          pattern: '^[A-Z]{3}$'
+        status:
+          type: string
+          enum: [PENDING, COMPLETED, FAILED, REVERSED]
+        journalId:
+          type: string
+          format: uuid
+        reversalJournalId:
+          type: [string, 'null']
+          format: uuid
+        description:
+          type: string
+        correlationId:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+    TransferResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: object
+          required: [transfer]
+          properties:
+            transfer:
+              $ref: '#/components/schemas/Transfer'
     PaymentResponse:
       type: object
       required: [data]
@@ -1087,24 +1220,19 @@ components:
         severity:
           $ref: '#/components/schemas/ReconciliationSeverity'
         paymentId:
-          type: string
+          type: [string, 'null']
           format: uuid
-          nullable: true
         webhookEventId:
-          type: string
+          type: [string, 'null']
           format: uuid
-          nullable: true
         accountId:
-          type: string
+          type: [string, 'null']
           format: uuid
-          nullable: true
         journalId:
-          type: string
+          type: [string, 'null']
           format: uuid
-          nullable: true
         providerReference:
-          type: string
-          nullable: true
+          type: [string, 'null']
         details:
           type: string
           maxLength: 1000
@@ -1134,9 +1262,8 @@ components:
           type: string
           enum: [MANUAL, SCHEDULED]
         requestedByUserId:
-          type: string
+          type: [string, 'null']
           format: uuid
-          nullable: true
         correlationId:
           type: string
         reportVersion:
@@ -1148,9 +1275,8 @@ components:
           type: string
           format: date-time
         completedAt:
-          type: string
+          type: [string, 'null']
           format: date-time
-          nullable: true
         totalPaymentsExamined:
           type: integer
         totalWebhookEventsExamined:
@@ -1176,8 +1302,7 @@ components:
             Not an exact count of every unique omitted fingerprint once old duplicates
             have left the cache.
         failureReason:
-          type: string
-          nullable: true
+          type: [string, 'null']
         createdAt:
           type: string
           format: date-time

@@ -1,0 +1,152 @@
+{
+  "drill": "recovery-and-duplicate-webhooks",
+  "result": "PASSED",
+  "startedAt": "2026-12-10T16:14:48.988Z",
+  "finishedAt": "2026-12-10T16:16:29.917Z",
+  "environment": {
+    "platform": "win32",
+    "node": "v22.13.0",
+    "postgresImage": "postgres:16-alpine",
+    "commit": "e6a68782caa3b8dc81c386fcd4876136dd222e09",
+    "uncommittedChanges": true,
+    "database": "disposable container, in-memory storage, synthetic data only"
+  },
+  "checksPassed": 26,
+  "checksFailed": 0,
+  "fatalError": null,
+  "measurements": {
+    "stormDeliveries": 50,
+    "stormFirstAttemptStatuses": {
+      "200": 50
+    },
+    "stormMilliseconds": 1734,
+    "stormRedeliveries": 0,
+    "backupMilliseconds": 938,
+    "backupBytes": 130761,
+    "backupSha256": "48dc906085cb891d8cdd44e54193024f845786ac070f4181fc0c8efe5b456223",
+    "lossToReadyMilliseconds": 8886,
+    "transfersLostSinceBackup": 1
+  },
+  "checks": [
+    {
+      "name": "All migrations apply to an empty database",
+      "passed": true,
+      "detail": "12 migrations"
+    },
+    {
+      "name": "50 simultaneous duplicates are all accepted or safely retryable",
+      "passed": true,
+      "detail": "first attempt {\"200\":50}, 0 redeliveries"
+    },
+    {
+      "name": "The storm creates exactly one ledger journal",
+      "passed": true
+    },
+    {
+      "name": "The customer is credited exactly once",
+      "passed": true,
+      "detail": "A/B in cents: 10000/0"
+    },
+    {
+      "name": "Ten more events with new IDs for the same payment change nothing",
+      "passed": true
+    },
+    {
+      "name": "A reused event ID with altered content is refused",
+      "passed": true
+    },
+    {
+      "name": "A forged signature is refused",
+      "passed": true
+    },
+    {
+      "name": "An hour-old webhook is refused",
+      "passed": true
+    },
+    {
+      "name": "A repeated transfer request is replayed, not repeated",
+      "passed": true
+    },
+    {
+      "name": "Balances are correct before the backup",
+      "passed": true,
+      "detail": "A/B in cents: 7500/2500"
+    },
+    {
+      "name": "Reconciliation finds nothing critical",
+      "passed": true,
+      "detail": "critical 0, warnings 1: DUPLICATE_PROVIDER_REFERENCE"
+    },
+    {
+      "name": "A backup is created",
+      "passed": true,
+      "detail": "130761 bytes"
+    },
+    {
+      "name": "Reconciliation detects a signed event with the wrong amount",
+      "passed": true,
+      "detail": "critical 1, warnings 2: AMOUNT_MISMATCH, DUPLICATE_PROVIDER_REFERENCE, FAILED_OR_INCOMPLETE_PROCESSING"
+    },
+    {
+      "name": "The readiness check reports the loss",
+      "passed": true,
+      "detail": "HTTP 503"
+    },
+    {
+      "name": "The API process itself stays up",
+      "passed": true,
+      "detail": "HTTP 200"
+    },
+    {
+      "name": "A webhook during the outage is told to retry",
+      "passed": true,
+      "detail": "HTTP 503"
+    },
+    {
+      "name": "The API recovers without a restart",
+      "passed": true,
+      "detail": "8886 ms from loss to ready"
+    },
+    {
+      "name": "Every table matches the backup exactly",
+      "passed": true
+    },
+    {
+      "name": "Restored ledger entries are still immutable",
+      "passed": true
+    },
+    {
+      "name": "No restored journal is unbalanced",
+      "passed": true,
+      "detail": "0 unbalanced"
+    },
+    {
+      "name": "Balances return to their backup values",
+      "passed": true,
+      "detail": "A/B in cents: 7500/2500"
+    },
+    {
+      "name": "Exactly the one transfer made after the backup is lost, as expected",
+      "passed": true,
+      "detail": "a logical backup cannot recover later transactions"
+    },
+    {
+      "name": "Resending the lost transfer with its original key succeeds once",
+      "passed": true
+    },
+    {
+      "name": "Redelivering an old webhook after the restore does not credit again",
+      "passed": true
+    },
+    {
+      "name": "Final balances are correct",
+      "passed": true,
+      "detail": "A/B in cents: 6500/3500"
+    },
+    {
+      "name": "Reconciliation finds nothing critical",
+      "passed": true,
+      "detail": "critical 0, warnings 1: DUPLICATE_PROVIDER_REFERENCE"
+    }
+  ]
+}

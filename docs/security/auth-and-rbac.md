@@ -23,7 +23,7 @@
 | `RISK_ANALYST` | Privileged read access to accounts, ledger entries, and transactions for risk investigation. Denied `ADMIN`-only routes.                                                                    |
 | `ADMIN`        | Full administrative read access including `GET /api/v1/admin/customers`.                                                                                                                    |
 
-- **IDOR / Horizontal Privilege Escalation Prevention:** Every account, ledger-entry, and transaction query enforces `assertCustomerOwnershipOrPrivileged()` at the API/service layer before returning data.
+- **IDOR / Horizontal Privilege Escalation Prevention:** Every account, ledger-entry, transaction, payment, and transfer lookup enforces ownership at the API/service layer before returning data. List queries fail closed: a `CUSTOMER` login with no linked customer record gets `403` instead of an unscoped query.
 
 ## 4. Reusable Idempotency Infrastructure
 
@@ -36,5 +36,6 @@
 
 ## 5. Known Security Limitations (Deferred to Subsequent Milestones)
 
-- Redis-backed login rate limiting / account lockout and MFA are deferred to Assessment 04 hardening / subsequent milestones.
+- Login is limited to five attempts per address in 15 minutes, held in process memory: it resets on restart and is not shared between instances. Behind Docker or a proxy, many users can appear as one address.
+- Registration and refresh are not rate-limited. Redis-backed limits, account lockout, and MFA are deferred.
 - AI security, retrieval authorization endpoints, and LLM-backed API routes belong to subsequent milestones.

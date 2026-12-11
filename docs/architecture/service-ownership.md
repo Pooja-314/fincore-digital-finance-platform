@@ -1,5 +1,7 @@
 # FinCore — Service Ownership & Boundaries
 
+> **Status, 10 December 2026.** This document mixes built and planned parts. Not implemented yet: Redis use of any kind (the container runs but nothing connects to it), backend calls to the analytics service, Tailwind CSS, operator screens, and all AI features. Payment and notification providers are mocks. FinCore has no public deployment and no HTTPS.
+
 ## 1. Service Ownership Matrix
 
 | Service / Component        | Location                                               | Stack                                                               | Primary Responsibility                                                                                                                                                                                              | Data Ownership                                                                                                                                                                                 |

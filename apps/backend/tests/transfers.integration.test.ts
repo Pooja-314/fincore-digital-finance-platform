@@ -549,6 +549,58 @@ describe('FinCore Milestone 3 — Transfer Consistency Engine (Assessment 07)', 
       .expect(409);
   });
 
+  it('lets only the sender, the recipient and staff look up a transfer', async () => {
+    const { alice, bob, adminToken, aliceUsdId, bobUsdId } = await setupTransferFixtures();
+    const strangerReg = await request(app)
+      .post('/api/v1/auth/register')
+      .send({
+        email: 'stranger.trf@fincore.example',
+        password: 'StrongPassword!123',
+        fullName: 'Stranger Transfer',
+      })
+      .expect(201);
+    const stranger = (strangerReg.body as AuthPayload).data;
+
+    const created = await request(app)
+      .post('/api/v1/transfers')
+      .set('Authorization', `Bearer ${alice.tokens.accessToken}`)
+      .set('Idempotency-Key', 'trf-lookup-0001')
+      .send({
+        sourceAccountId: aliceUsdId,
+        destinationAccountId: bobUsdId,
+        amountMinor: '100',
+        currencyCode: 'USD',
+        description: 'Transfer to be looked up',
+      })
+      .expect(201);
+    const transferId = (created.body as TransferResponseBody).data.transfer.id;
+    const path = `/api/v1/transfers/${transferId}`;
+
+    for (const token of [alice.tokens.accessToken, bob.tokens.accessToken, adminToken]) {
+      const found = await request(app)
+        .get(path)
+        .set('Authorization', `Bearer ${token}`)
+        .expect(200);
+      expect(found.body).toMatchObject({
+        data: {
+          transfer: {
+            id: transferId,
+            sourceAccountId: aliceUsdId,
+            destinationAccountId: bobUsdId,
+            amountMinor: '100',
+          },
+        },
+      });
+    }
+
+    const refused = await request(app)
+      .get(path)
+      .set('Authorization', `Bearer ${stranger.tokens.accessToken}`)
+      .expect(403);
+    expect(refused.body).not.toHaveProperty('data');
+    await request(app).get(path).expect(401);
+  });
+
   it('rejects reversal when recipient has spent transferred funds and leaves original transfer, journal, and balances untouched', async () => {
     const { alice, bob, adminToken, aliceUsdId, bobUsdId, treasuryId } =
       await setupTransferFixtures();

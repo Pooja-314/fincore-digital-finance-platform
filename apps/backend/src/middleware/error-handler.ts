@@ -3,6 +3,16 @@ import { Prisma } from '@prisma/client';
 import { ZodError } from 'zod';
 import { AppError } from '../lib/errors.js';
 import { logEvent } from '../lib/logger.js';
+import { toLoggablePath } from './request-logger.js';
+
+/** Returns up to five "at ..." frames, without the message that heads a stack trace. */
+function stackFrames(err: Error): string[] {
+  return (err.stack ?? '')
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line) => /^at .*:\d+:\d+\)?$/.test(line))
+    .slice(0, 5);
+}
 
 export function notFoundHandler(req: Request, res: Response): void {
   res.status(404).json({
@@ -81,9 +91,12 @@ export function errorHandler(err: unknown, req: Request, res: Response, _next: N
   logEvent('error', 'unhandled_api_error', {
     correlationId,
     method: req.method,
-    path: req.originalUrl,
+    path: toLoggablePath(req.originalUrl),
     errorName: err instanceof Error ? err.name : 'UnknownError',
-    errorMessage: err instanceof Error ? err.message : String(err),
+    // Messages are not logged: Prisma errors can embed query arguments, including
+    // password hashes, emails and amounts. The stack's frames are enough to locate a fault.
+    errorCode: err instanceof Prisma.PrismaClientKnownRequestError ? err.code : undefined,
+    stackFrames: err instanceof Error ? stackFrames(err) : undefined,
   });
 
   res.status(500).json({

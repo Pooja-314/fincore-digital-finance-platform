@@ -9,7 +9,7 @@ COPY apps/backend/package.json apps/backend/package.json
 COPY apps/frontend/package.json apps/frontend/package.json
 RUN npm ci
 
-COPY apps/frontend/package.json apps/frontend/tsconfig.json apps/frontend/next-env.d.ts apps/frontend/
+COPY apps/frontend/package.json apps/frontend/tsconfig.json apps/frontend/next-env.d.ts apps/frontend/postcss.config.mjs apps/frontend/
 COPY apps/frontend/src apps/frontend/src
 RUN npm run build --workspace @fincore/frontend
 RUN npm prune --omit=dev

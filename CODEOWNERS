@@ -1,0 +1,15 @@
+# Reviews are requested from the owner of the last matching line.
+# GitHub only enforces this if branch protection on main requires code-owner review.
+*                                @Pooja-314
+
+# Financial integrity: ledger, transfers, payments and every database migration.
+/apps/backend/prisma/            @Pooja-314
+/apps/backend/src/db/            @Pooja-314
+/apps/backend/src/services/      @Pooja-314
+/apps/backend/src/payments/      @Pooja-314
+
+# Access control, secrets and delivery.
+/apps/backend/src/middleware/    @Pooja-314
+/apps/backend/src/config/        @Pooja-314
+/.github/                        @Pooja-314
+/docker-compose.yml              @Pooja-314

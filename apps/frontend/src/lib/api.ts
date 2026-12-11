@@ -16,12 +16,25 @@ export interface User {
   customer?: { fullName: string };
 }
 
+export interface Pagination {
+  page: number;
+  limit: number;
+  total: number;
+  totalPages: number;
+}
+
+export interface Page<T> {
+  items: T[];
+  pagination: Pagination;
+}
+
 export interface Account {
   id: string;
   accountNumber: string;
   accountType: string;
   currencyCode: string;
   status: 'ACTIVE' | 'FROZEN' | 'CLOSED';
+  createdAt: string;
   currency?: { code: string; name: string; minorUnits: number };
   balances?: {
     ledgerBalanceMinor: string;
@@ -38,7 +51,9 @@ export interface Transaction {
   description: string;
   postedAt: string | null;
   createdAt: string;
+  correlationId: string;
   entries: {
+    id: string;
     accountId: string;
     direction: 'DEBIT' | 'CREDIT';
     amountMinor: string;
@@ -61,6 +76,88 @@ export interface Transfer {
   createdAt: string;
 }
 
+export interface LedgerEntry {
+  id: string;
+  journalId: string;
+  direction: 'DEBIT' | 'CREDIT';
+  amountMinor: string;
+  currencyCode: string;
+  postedAt: string | null;
+  journal: { referenceId: string; journalType: string; status: string; description: string };
+}
+
+export interface Payment {
+  id: string;
+  referenceId: string;
+  accountId: string;
+  providerName: string;
+  providerMode: string;
+  providerReference: string | null;
+  amountMinor: string;
+  currencyCode: string;
+  status: 'CREATED' | 'PENDING' | 'PROCESSING' | 'SUCCEEDED' | 'FAILED' | 'CANCELLED';
+  journalId: string | null;
+  failureReason: string | null;
+  description: string;
+  correlationId: string;
+  createdAt: string;
+}
+
+export type Severity = 'INFO' | 'WARNING' | 'CRITICAL';
+
+export interface Discrepancy {
+  type: string;
+  severity: Severity;
+  paymentId: string | null;
+  webhookEventId: string | null;
+  accountId: string | null;
+  journalId: string | null;
+  providerReference: string | null;
+  details: string;
+  fingerprint: string;
+}
+
+interface ReconciliationTotals {
+  asOf: string;
+  totalPaymentsExamined: number;
+  totalWebhookEventsExamined: number;
+  totalLedgerJournalsExamined: number;
+  matchedRecords: number;
+  discrepancyCount: number;
+  criticalCount: number;
+  warningCount: number;
+  infoCount: number;
+  truncated: boolean;
+}
+
+export interface ReconciliationReport extends ReconciliationTotals {
+  generatedAt: string;
+  discrepancies: Discrepancy[];
+}
+
+export interface ReconciliationRun extends ReconciliationTotals {
+  id: string;
+  status: 'RUNNING' | 'COMPLETED' | 'FAILED';
+  trigger: 'MANUAL' | 'SCHEDULED';
+  startedAt: string;
+  completedAt: string | null;
+  correlationId: string;
+  failureReason: string | null;
+}
+
+export interface DeadLetter {
+  id: string;
+  eventType: string;
+  channel: string;
+  resourceType: string;
+  resourceId: string;
+  attemptCount: number;
+  maxAttempts: number;
+  deadLetteredAt: string;
+  createdAt: string;
+  correlationId: string;
+}
+
 interface Session {
   accessToken: string;
   refreshToken: string;
@@ -80,6 +177,8 @@ export class ApiError extends Error {
     readonly status: number,
     readonly code?: string,
     readonly correlationId?: string,
+    /** The decoded body. A declined payment is a 422 that still carries the payment. */
+    readonly body?: unknown,
   ) {
     super(message);
     this.name = 'ApiError';
@@ -98,6 +197,10 @@ export function saveSession(tokens: Tokens): void {
 
 export function clearSession(): void {
   if (typeof window !== 'undefined') window.sessionStorage.removeItem(SESSION_KEY);
+}
+
+export function hasSession(): boolean {
+  return readSession() !== null;
 }
 
 export async function logoutSession(): Promise<void> {
@@ -181,6 +284,7 @@ async function parseResponse<T>(response: Response): Promise<T> {
       response.status,
       body?.error?.code,
       body?.error?.correlationId,
+      payload,
     );
   }
   return payload as T;
@@ -212,7 +316,7 @@ export async function apiRequest<T>(path: string, init: RequestInit = {}): Promi
 export function toMinorUnits(amount: string, minorUnits: number): string {
   const normalized = amount.trim();
   const match = /^(\d+)(?:\.(\d*))?$/.exec(normalized);
-  if (!match || Number(match[1]) <= 0) throw new Error('Enter an amount greater than zero.');
+  if (!match) throw new Error('Enter an amount greater than zero.');
   const fraction = match[2] ?? '';
   if (fraction.length > minorUnits) {
     throw new Error(`This currency accepts at most ${String(minorUnits)} decimal places.`);
@@ -224,12 +328,4 @@ export function toMinorUnits(amount: string, minorUnits: number): string {
   const minor = `${whole}${fraction.padEnd(minorUnits, '0')}`.replace(/^0+/, '');
   if (!/^[1-9]\d{0,17}$/.test(minor)) throw new Error('Amount is outside the supported range.');
   return minor;
-}
-
-export function formatMinorUnits(amount: string, currencyCode: string, minorUnits: number): string {
-  const value = BigInt(amount);
-  const divisor = 10n ** BigInt(minorUnits);
-  const whole = value / divisor;
-  const fraction = (value % divisor).toString().padStart(minorUnits, '0');
-  return `${currencyCode} ${whole.toLocaleString()}${minorUnits > 0 ? `.${fraction}` : ''}`;
 }

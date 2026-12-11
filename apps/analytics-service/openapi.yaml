@@ -8,6 +8,7 @@ servers:
 paths:
   /health:
     get:
+      operationId: getHealth
       summary: Liveness probe
       security: []
       responses:
@@ -15,6 +16,7 @@ paths:
           description: Service is live
   /ready:
     get:
+      operationId: getReady
       summary: Readiness probe
       security: []
       responses:
@@ -22,6 +24,7 @@ paths:
           description: Service is ready
   /api/v1/risk/sample-dataset:
     get:
+      operationId: getRiskSampleDataset
       summary: Return deterministic synthetic transactions
       security:
         - InternalServiceToken: []
@@ -34,6 +37,7 @@ paths:
           description: Internal service token is not configured
   /api/v1/risk/analyze:
     post:
+      operationId: postRiskAnalyze
       summary: Evaluate deterministic risk rules
       security:
         - InternalServiceToken: []
@@ -54,6 +58,7 @@ paths:
           description: Internal service token is not configured
   /api/v1/reports/operations:
     post:
+      operationId: postReportsOperations
       summary: Summarize transaction operations
       security:
         - InternalServiceToken: []

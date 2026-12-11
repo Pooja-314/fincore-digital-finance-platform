@@ -10,7 +10,7 @@
 
 ```text
 [ Untrusted Internet / Browser ]
-        │  TLS, CORS allowlist, CSRF/cookie or Bearer JWT, Rate Limiting
+        │  CORS allowlist, Bearer JWT, login rate limit (no TLS: local only)
         ▼
 [ Trust Boundary 1: @fincore/frontend (Next.js) ]
         │  No direct DB/Redis access; public env vars only (NEXT_PUBLIC_*)
@@ -21,7 +21,7 @@
         ├──────────────────────────────┐
         ▼                              ▼
 [ Trust Boundary 3: Data Tier ]  [ Trust Boundary 4: Internal Analytics & AI ]
-  PostgreSQL 16 + Redis 7          fincore-analytics-service (FastAPI)
+  PostgreSQL 16 + Redis (unused)   fincore-analytics-service (FastAPI)
   (Private network, auth enabled)  (INTERNAL_SERVICE_TOKEN, scoped context)
                                        │
                                        ▼
@@ -32,7 +32,7 @@
 ## 3. Application & Infrastructure Security Controls
 
 1. **Identity & Authorization (Assessment 04)**
-   - Password hashing via Argon2id (or bcrypt with strong cost factor).
+   - Password hashing via Node's memory-hard `scrypt` with a random per-user salt. Every failed login is recorded as an `AUTH_LOGIN_FAILED` audit event that omits the attempted email and password.
    - Short-lived signed JWT access tokens (`15m`) + revocable refresh tokens stored hashed in PostgreSQL.
    - Strict Role-Based Access Control (`CUSTOMER`, `SUPPORT`, `RISK_ANALYST`, `ADMIN`) plus object-level ownership checks (BOLA/IDOR prevention: a customer can only view or debit wallets they own).
 
@@ -42,13 +42,15 @@
 
 3. **Webhook & Inter-Service Security**
    - Inbound sandbox payment webhooks require constant-time HMAC signature verification and replay-window enforcement.
-   - Internal calls between Backend and Analytics Service require `INTERNAL_SERVICE_TOKEN` and are never exposed on public ingress.
+   - The Analytics Service requires `INTERNAL_SERVICE_TOKEN`. The Backend does not call it yet. Compose publishes it on loopback only.
 
 4. **Logging & Redaction**
-   - Structured JSON logs include `requestId`, `service`, `event`, and `outcome`.
+   - Structured JSON logs include `correlationId`, `service`, and `event`. The Backend writes one `http_request` line per request with the method, route shape, status, duration, and internal user ID. It never logs headers, bodies, query strings, or resource IDs.
    - Passwords, JWTs, API keys, webhook secrets, and sensitive headers (`Authorization`, `Cookie`) are redacted centrally before log emission.
 
 ## 4. AI Security, Privacy & Responsible Access Controls
+
+> **Design only, not implemented.** FinCore has no AI assistant, LLM calls, retrieval, AI tools, or approval workflow yet. This section describes the intended design.
 
 1. **Tenant & Role Isolation in Retrieval**
    - Retrieval queries filter by the authenticated principal's `owner_id` and `role` **inside the database query** before documents reach the LLM context window—never via post-hoc prompt filtering.

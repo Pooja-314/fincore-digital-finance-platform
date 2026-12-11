@@ -75,5 +75,6 @@ demo-credentials*.json
 FinCoreDemo/
 
 # Local tooling and test reports
+Claude outputs/
 .codex/
 test-results/

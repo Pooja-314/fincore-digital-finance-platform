@@ -9,10 +9,18 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   js-quality:
-    name: TypeScript, ESLint, Prettier & Frontend unit checks
+    name: TypeScript, lint, contracts & database-free tests
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      # Placeholder only: nothing in this job connects to a database.
+      DATABASE_URL: postgresql://ci_user:ci_only_password@127.0.0.1:5432/fincore_ci?schema=public
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -29,8 +37,6 @@ jobs:
       # Lint and typecheck both need these generated types, which are not committed.
       - name: Generate Prisma client (no database connection)
         run: npm run prisma:generate --workspace @fincore/backend
-        env:
-          DATABASE_URL: postgresql://ci_user:ci_only_password@127.0.0.1:5432/fincore_ci?schema=public
 
       - name: Generate Next.js route types
         run: npm exec --workspace @fincore/frontend -- next typegen
@@ -44,25 +50,133 @@ jobs:
       - name: Run TypeScript typecheck
         run: npm run typecheck
 
-      - name: Audit production dependencies
-        run: npm audit --omit=dev --audit-level=high
+      - name: Validate Prisma schema (no database connection)
+        run: npm run prisma:validate --workspace @fincore/backend
+
+      - name: Validate OpenAPI contracts
+        run: npx --yes @redocly/cli@2.90.0 lint docs/contracts/openapi.yaml apps/analytics-service/openapi.yaml
 
       - name: Run frontend contract and session tests
         run: node --test apps/frontend/tests/*.test.mjs
 
-      - name: Run database-free backend unit tests
-        run: npm run test --workspace @fincore/backend -- tests/auth-rate-limit.test.ts tests/env-config.test.ts tests/notification-ops.unit.test.ts tests/reconciliation-failure.unit.test.ts tests/test-database-guard.test.ts tests/webhook-errors.unit.test.ts
-        env:
-          DATABASE_URL: postgresql://ci_user:ci_only_password@127.0.0.1:5432/fincore_ci?schema=public
+      - name: Run database-free backend tests
+        run: npm run test --workspace @fincore/backend -- unit.test auth-rate-limit env-config test-database-guard
 
-      - name: Validate Prisma schema (no database connection)
-        run: npm run prisma:validate --workspace @fincore/backend
+  backend-integration:
+    name: Backend tests on isolated fincore_test PostgreSQL
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      # Created for this job and destroyed with it. The password protects nothing else.
+      postgres:
+        image: postgres:16-alpine
         env:
-          DATABASE_URL: postgresql://ci_user:ci_only_password@127.0.0.1:5432/fincore_ci?schema=public
+          POSTGRES_USER: fincore_ci
+          POSTGRES_PASSWORD: ci_only_password
+          POSTGRES_DB: fincore_test
+        ports:
+          - 127.0.0.1:5432:5432
+        options: >-
+          --health-cmd "pg_isready -U fincore_ci -d fincore_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      # The tests refuse any database that is not a loopback fincore_test.
+      DATABASE_URL: postgresql://fincore_ci:ci_only_password@127.0.0.1:5432/fincore_test?schema=public&connection_limit=20&pool_timeout=30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install workspace dependencies
+        run: npm ci
+
+      - name: Generate Prisma client
+        run: npm run prisma:generate --workspace @fincore/backend
+
+      - name: Apply all migrations to the empty test database
+        run: npm run prisma:migrate:deploy --workspace @fincore/backend
+
+      - name: Run the complete backend suite
+        run: npm run test --workspace @fincore/backend -- --reporter=default --reporter=junit --outputFile.junit=test-results/junit.xml
+
+      - name: Upload backend test report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: backend-test-results
+          path: apps/backend/test-results/junit.xml
+          if-no-files-found: warn
+
+  recovery-drill:
+    name: Backup, restore & duplicate-webhook drill
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install workspace dependencies
+        run: npm ci
+
+      - name: Generate Prisma client
+        run: npm run prisma:generate --workspace @fincore/backend
+
+      - name: Run the drill on a disposable database container
+        run: node scripts/drills/recovery-drill.mjs
+
+      - name: Upload drill evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: recovery-drill-evidence
+          path: docs/incidents/evidence/
+          if-no-files-found: warn
+
+  dependency-audit:
+    # Separate so that known vulnerabilities never hide test results. It still fails while
+    # any high-severity production finding remains: see docs/submission-evidence/security-findings.md.
+    name: Dependency vulnerability audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Report every finding, including development packages
+        run: |
+          {
+            echo '## npm audit: all packages'
+            echo '```'
+            npm audit || true
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Fail on high-severity production findings
+        run: npm audit --omit=dev --audit-level=high
 
   python-quality:
     name: Python Analytics Service Checks
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     defaults:
       run:
         working-directory: apps/analytics-service
@@ -80,17 +194,34 @@ jobs:
         run: uv sync --frozen --dev
 
       - name: Validate Python syntax
-        run: uv run python -m compileall app tests
+        run: uv run --frozen python -m compileall -q app tests
 
-      - name: Run analytics tests
+      - name: Run analytics tests with coverage
         run: |
           mkdir -p test-results
-          uv run pytest -q --junitxml=test-results/pytest.xml
+          uv run --frozen --with pytest-cov==7.1.0 pytest -q \
+            --junitxml=test-results/pytest.xml \
+            --cov=app --cov-report=term --cov-report=xml:test-results/coverage.xml
 
       - name: Upload analytics test report
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: analytics-pytest-results
-          path: apps/analytics-service/test-results/pytest.xml
-          if-no-files-found: ignore
+          path: apps/analytics-service/test-results/
+          if-no-files-found: warn
+
+  container-build:
+    name: Build ${{ matrix.service }} image
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        service: [backend, frontend, analytics-service]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build image (not published)
+        run: docker build --file apps/${{ matrix.service }}/Dockerfile --tag fincore-${{ matrix.service }}:ci .

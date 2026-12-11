@@ -8,6 +8,7 @@ import { createRequireAuth } from '../middleware/auth.js';
 import {
   assertCustomerOwnershipOrPrivileged,
   PRIVILEGED_READ_ROLES,
+  requireLinkedCustomerId,
   requireRoles,
 } from '../middleware/rbac.js';
 import { type PaymentProviderAdapter } from '../payments/provider.interface.js';
@@ -96,7 +97,7 @@ export function createPaymentsRouter(
       const isPrivileged = PRIVILEGED_READ_ROLES.includes(auth.role);
 
       const where: Prisma.PaymentWhereInput = {
-        ...(!isPrivileged ? { account: { customerId: auth.customerId } } : {}),
+        ...(!isPrivileged ? { account: { customerId: requireLinkedCustomerId(auth) } } : {}),
         ...(query.status !== undefined ? { status: query.status } : {}),
       };
 

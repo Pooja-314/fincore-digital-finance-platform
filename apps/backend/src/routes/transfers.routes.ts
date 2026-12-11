@@ -3,9 +3,13 @@ import { type PrismaClient } from '@prisma/client';
 import { z } from 'zod';
 import { type BackendConfig } from '../config/env.js';
 import { asyncHandler } from '../lib/async-handler.js';
-import { ValidationError } from '../lib/errors.js';
+import { ForbiddenError, NotFoundError, ValidationError } from '../lib/errors.js';
 import { createRequireAuth } from '../middleware/auth.js';
-import { requireRoles } from '../middleware/rbac.js';
+import {
+  PRIVILEGED_READ_ROLES,
+  requireLinkedCustomerId,
+  requireRoles,
+} from '../middleware/rbac.js';
 import { executeTransfer, reverseTransfer } from '../services/transfer.service.js';
 
 const createTransferSchema = z
@@ -71,6 +75,60 @@ export function createTransfersRouter(prisma: PrismaClient, config: BackendConfi
         res.setHeader('X-Idempotency-Replayed', 'true');
       }
       res.status(result.statusCode).json(result.body);
+    }),
+  );
+
+  router.get(
+    '/:transferId',
+    requireAuth,
+    requireRoles('CUSTOMER', 'SUPPORT', 'RISK_ANALYST', 'ADMIN'),
+    asyncHandler(async (req, res) => {
+      const auth = req.auth;
+      if (!auth) {
+        return;
+      }
+      const ownCustomerId = PRIVILEGED_READ_ROLES.includes(auth.role)
+        ? undefined
+        : requireLinkedCustomerId(auth);
+      const { transferId } = transferIdParamSchema.parse(req.params);
+
+      const transfer = await prisma.transfer.findUnique({
+        where: { id: transferId },
+        include: {
+          sourceAccount: { select: { customerId: true } },
+          destinationAccount: { select: { customerId: true } },
+        },
+      });
+      if (!transfer) {
+        throw new NotFoundError('Transfer not found');
+      }
+      // Either party to the transfer may read it.
+      if (
+        ownCustomerId !== undefined &&
+        transfer.sourceAccount.customerId !== ownCustomerId &&
+        transfer.destinationAccount.customerId !== ownCustomerId
+      ) {
+        throw new ForbiddenError('You are not authorized to access this transfer');
+      }
+
+      res.status(200).json({
+        data: {
+          transfer: {
+            id: transfer.id,
+            referenceId: transfer.referenceId,
+            sourceAccountId: transfer.sourceAccountId,
+            destinationAccountId: transfer.destinationAccountId,
+            amountMinor: transfer.amountMinor.toString(),
+            currencyCode: transfer.currencyCode,
+            status: transfer.status,
+            journalId: transfer.journalId,
+            reversalJournalId: transfer.reversalJournalId,
+            description: transfer.description,
+            correlationId: transfer.correlationId,
+            createdAt: transfer.createdAt.toISOString(),
+          },
+        },
+      });
     }),
   );
 

@@ -8,6 +8,7 @@ import { createRequireAuth } from '../middleware/auth.js';
 import {
   assertCustomerOwnershipOrPrivileged,
   PRIVILEGED_READ_ROLES,
+  requireLinkedCustomerId,
   requireRoles,
 } from '../middleware/rbac.js';
 
@@ -36,6 +37,7 @@ export function createTransactionsRouter(prisma: PrismaClient, config: BackendCo
       }
       const query = transactionsQuerySchema.parse(req.query);
       const isPrivileged = PRIVILEGED_READ_ROLES.includes(auth.role);
+      const ownCustomerId = isPrivileged ? undefined : requireLinkedCustomerId(auth);
 
       if (query.accountId) {
         const targetAccount = await prisma.financialAccount.findUnique({
@@ -50,7 +52,7 @@ export function createTransactionsRouter(prisma: PrismaClient, config: BackendCo
 
       const entryFilter: Prisma.LedgerEntryWhereInput = {
         ...(query.accountId !== undefined ? { accountId: query.accountId } : {}),
-        ...(!isPrivileged ? { account: { customerId: auth.customerId } } : {}),
+        ...(ownCustomerId !== undefined ? { account: { customerId: ownCustomerId } } : {}),
       };
 
       const where: Prisma.LedgerJournalWhereInput = {
@@ -77,7 +79,7 @@ export function createTransactionsRouter(prisma: PrismaClient, config: BackendCo
             correlationId: true,
             createdAt: true,
             entries: {
-              where: !isPrivileged ? { account: { customerId: auth.customerId } } : {},
+              where: ownCustomerId !== undefined ? { account: { customerId: ownCustomerId } } : {},
               orderBy: { lineNumber: 'asc' },
               select: {
                 id: true,

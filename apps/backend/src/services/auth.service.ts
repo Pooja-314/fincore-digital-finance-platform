@@ -9,6 +9,7 @@ import {
 } from '../lib/crypto.js';
 import { ConflictError, NotFoundError, UnauthorizedError } from '../lib/errors.js';
 import { parseTtlToSeconds, signAccessToken } from '../lib/jwt.js';
+import { logEvent } from '../lib/logger.js';
 
 export interface AuthTokenBundle {
   accessToken: string;
@@ -140,6 +141,50 @@ export async function registerCustomer(
   }
 }
 
+type LoginFailureReason = 'UNKNOWN_ACCOUNT' | 'INACTIVE_ACCOUNT' | 'WRONG_PASSWORD';
+
+/**
+ * Records a failed login. Never stores the attempted email or password: people type
+ * passwords into the email field, and the audit table is append-only. An audit failure is
+ * logged but must not change the response an attacker sees.
+ */
+async function recordFailedLogin(
+  prisma: PrismaClient,
+  input: {
+    userId: string | null;
+    reason: LoginFailureReason;
+    correlationId: string;
+    ipAddress?: string | undefined;
+  },
+): Promise<void> {
+  try {
+    await prisma.auditEvent.create({
+      data: {
+        actorId: input.userId,
+        actorType: 'SYSTEM',
+        action: 'AUTH_LOGIN_FAILED',
+        resourceType: 'AUTH_USER',
+        resourceId: input.userId ?? 'unknown',
+        correlationId: input.correlationId,
+        metadata: { reason: input.reason, ipAddress: input.ipAddress?.slice(0, 64) ?? null },
+      },
+    });
+  } catch (err) {
+    logEvent('error', 'failed_login_audit_not_recorded', {
+      correlationId: input.correlationId,
+      errorName: err instanceof Error ? err.name : 'UnknownError',
+    });
+  }
+}
+
+let decoyHash: Promise<string> | undefined;
+
+/** Hash of a random value, so unknown accounts cost the same time as a wrong password. */
+function getDecoyHash(): Promise<string> {
+  decoyHash ??= hashPassword(randomUUID());
+  return decoyHash;
+}
+
 export async function loginUser(
   prisma: PrismaClient,
   config: BackendConfig,
@@ -157,12 +202,15 @@ export async function loginUser(
     include: { customer: true },
   });
 
-  if (!user?.isActive) {
-    throw new UnauthorizedError('Invalid email or password', 'INVALID_CREDENTIALS');
-  }
-
-  const valid = await verifyPassword(input.password, user.passwordHash);
-  if (!valid) {
+  // Always run the password check first so timing does not reveal which emails exist.
+  const valid = await verifyPassword(input.password, user?.passwordHash ?? (await getDecoyHash()));
+  if (!user?.isActive || !valid) {
+    await recordFailedLogin(prisma, {
+      userId: user?.id ?? null,
+      reason: !user ? 'UNKNOWN_ACCOUNT' : !user.isActive ? 'INACTIVE_ACCOUNT' : 'WRONG_PASSWORD',
+      correlationId: input.correlationId,
+      ipAddress: input.ipAddress,
+    });
     throw new UnauthorizedError('Invalid email or password', 'INVALID_CREDENTIALS');
   }
 

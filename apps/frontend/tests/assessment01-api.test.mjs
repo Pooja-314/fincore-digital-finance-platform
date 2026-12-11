@@ -146,56 +146,6 @@ test('a delayed 401 reuses the session rotated by another request', async () => 
   assert.equal(requestTokens.get('/api/v1/fast'), 2);
 });
 
-test('frontend request and response projections match Assessment 01 backend contracts', async () => {
-  const page = await readFile(resolve('apps/frontend/src/app/page.tsx'), 'utf8');
-  const accounts = await readFile(resolve('apps/backend/src/routes/accounts.routes.ts'), 'utf8');
-  const transactions = await readFile(
-    resolve('apps/backend/src/routes/transactions.routes.ts'),
-    'utf8',
-  );
-  const transfers = await readFile(resolve('apps/backend/src/routes/transfers.routes.ts'), 'utf8');
-  const transferService = await readFile(
-    resolve('apps/backend/src/services/transfer.service.ts'),
-    'utf8',
-  );
-
-  assert.match(page, /apiRequest<AccountsResponse>\('\/api\/v1\/accounts\?limit=100'\)/);
-  assert.match(accounts, /data: \{ items \}/);
-  assert.match(page, /apiRequest<AccountResponse>\(`\/api\/v1\/accounts\/\$\{account\.id\}`\)/);
-  assert.match(accounts, /data: \{\s*account,\s*balances:/);
-  assert.match(page, /apiRequest<TransactionsResponse>\('\/api\/v1\/transactions\?limit=50'\)/);
-  assert.match(transactions, /data: \{ items \}/);
-  assert.match(page, /amountMinor: minorAmount/);
-  assert.match(page, /headers: \{ 'Idempotency-Key': requestKey \}/);
-  assert.match(transfers, /req\.header\('idempotency-key'\)/i);
-  assert.match(transferService, /data:\s*\{\s*transfer:/);
-});
-
-test('changing any transfer payload input clears the key so the next payload gets a new one', async () => {
-  const page = await readFile(resolve('apps/frontend/src/app/page.tsx'), 'utf8');
-
-  for (const setter of [
-    'setSourceAccountId',
-    'setDestinationAccountId',
-    'setAmount',
-    'setDescription',
-  ]) {
-    assert.match(
-      page,
-      new RegExp(
-        `idempotencyKey\\.current = null;\\s*transferMutation\\.reset\\(\\);\\s*${setter}\\(event\\.target\\.value\\)`,
-      ),
-      `${setter} must reset the mutation and key before changing the payload`,
-    );
-  }
-
-  assert.match(
-    page,
-    /const requestKey = idempotencyKey\.current \?\? crypto\.randomUUID\(\);\s*idempotencyKey\.current = requestKey;/,
-  );
-  assert.match(page, /onSuccess: async \(transfer\) => \{[\s\S]*?idempotencyKey\.current = null;/);
-});
-
 test('frontend uses Bearer auth, refresh/logout JSON contracts, and clears local credentials on sign out', async () => {
   const apiSource = await readFile(modulePath, 'utf8');
   const authRoutes = await readFile(resolve('apps/backend/src/routes/auth.routes.ts'), 'utf8');

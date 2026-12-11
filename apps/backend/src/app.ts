@@ -6,6 +6,7 @@ import { type BackendConfig } from './config/env.js';
 import { asyncHandler } from './lib/async-handler.js';
 import { correlationIdMiddleware } from './middleware/correlation-id.js';
 import { errorHandler, notFoundHandler } from './middleware/error-handler.js';
+import { requestLogger } from './middleware/request-logger.js';
 import {
   type PaymentProviderAdapter,
   SandboxMockPaymentProvider,
@@ -39,6 +40,9 @@ export function createApp(deps: {
   const app = express();
 
   app.disable('x-powered-by');
+  // First, so requests rejected by later middleware (CORS, malformed JSON) are logged too.
+  app.use(correlationIdMiddleware);
+  app.use(requestLogger);
   app.use(helmet());
   app.use(
     cors({
@@ -55,7 +59,6 @@ export function createApp(deps: {
       },
     }),
   );
-  app.use(correlationIdMiddleware);
 
   // Operational health & readiness endpoints
   app.get('/health', (_req, res) => {

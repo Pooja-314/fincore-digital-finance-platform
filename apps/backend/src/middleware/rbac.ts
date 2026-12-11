@@ -25,6 +25,17 @@ export function requireRoles(...allowedRoles: UserRole[]) {
 }
 
 /**
+ * Returns the customer a non-privileged caller may read. Fails closed: a login without a
+ * linked customer record is denied instead of producing an unscoped (or null-scoped) query.
+ */
+export function requireLinkedCustomerId(auth: NonNullable<Request['auth']>): string {
+  if (!auth.customerId) {
+    throw new ForbiddenError('No customer profile linked to this user');
+  }
+  return auth.customerId;
+}
+
+/**
  * Verifies that the authenticated caller either holds a privileged staff role
  * or owns the target customerId (prevents horizontal privilege escalation / IDOR).
  */

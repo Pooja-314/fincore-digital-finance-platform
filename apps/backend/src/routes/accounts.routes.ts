@@ -9,6 +9,7 @@ import { createRequireAuth } from '../middleware/auth.js';
 import {
   assertCustomerOwnershipOrPrivileged,
   PRIVILEGED_READ_ROLES,
+  requireLinkedCustomerId,
   requireRoles,
 } from '../middleware/rbac.js';
 
@@ -53,7 +54,7 @@ export function createAccountsRouter(prisma: PrismaClient, config: BackendConfig
         throw new ForbiddenError('Customers cannot query accounts belonging to another customer');
       }
 
-      const effectiveCustomerId = isPrivileged ? query.customerId : (auth.customerId ?? undefined);
+      const effectiveCustomerId = isPrivileged ? query.customerId : requireLinkedCustomerId(auth);
       const where: Prisma.FinancialAccountWhereInput = {
         ...(effectiveCustomerId !== undefined ? { customerId: effectiveCustomerId } : {}),
         ...(query.status !== undefined ? { status: query.status } : {}),

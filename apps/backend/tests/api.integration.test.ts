@@ -318,6 +318,29 @@ describe('FinCore Milestone 2 — Authentication, Authorization/RBAC & Core REST
         .send({ refreshToken: activeRefresh })
         .expect(401);
     });
+
+    it('logout revokes only the session it was given', async () => {
+      const email = 'logout.scope@fincore.example';
+      const first = (await registerTestCustomer(email, 'Logout Scope')).tokens.refreshToken;
+      const other = await registerTestCustomer('logout.other@fincore.example', 'Logout Other');
+      const loginRes = await request(app)
+        .post('/api/v1/auth/login')
+        .send({ email, password: 'StrongPassword!123' })
+        .expect(200);
+      const second = (loginRes.body as AuthPayload).data.tokens.refreshToken;
+
+      await request(app).post('/api/v1/auth/logout').send({ refreshToken: first }).expect(200);
+
+      const refused = await request(app)
+        .post('/api/v1/auth/refresh')
+        .send({ refreshToken: first })
+        .expect(401);
+      expect((refused.body as { error: { code: string } }).error.code).toBe('SESSION_REVOKED');
+      // Neither the same customer's other login nor another customer is logged out.
+      for (const refreshToken of [second, other.tokens.refreshToken]) {
+        await request(app).post('/api/v1/auth/refresh').send({ refreshToken }).expect(200);
+      }
+    });
   });
 
   describe('2. RBAC, customer isolation (IDOR prevention) & core read APIs', () => {

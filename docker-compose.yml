@@ -2,14 +2,24 @@
 # `fincore` development project or its volumes.
 name: fincore-local
 
+# Application containers run as non-root users and need no Linux capabilities.
+x-app-hardening: &app-hardening
+  init: true
+  cap_drop: [ALL]
+  security_opt: ['no-new-privileges:true']
+  pids_limit: 256
+  mem_limit: 512m
+
 services:
   postgres:
     image: postgres:16-alpine
     restart: unless-stopped
+    security_opt: ['no-new-privileges:true']
+    networks: [data]
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-fincore_dev}
       POSTGRES_USER: ${POSTGRES_USER:-fincore_user}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-replace_with_local_postgres_password}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in your local environment}
     ports:
       - '127.0.0.1:${POSTGRES_PORT:-55432}:5432'
     volumes:
@@ -25,25 +35,31 @@ services:
   redis:
     image: redis:7-alpine
     restart: unless-stopped
+    security_opt: ['no-new-privileges:true']
+    networks: [data]
+    environment:
+      # Read by redis-cli, which keeps the password out of the health check's arguments.
+      REDISCLI_AUTH: ${REDIS_PASSWORD:?Set REDIS_PASSWORD in your local environment}
     command:
       - redis-server
       - --appendonly
       - 'yes'
       - --requirepass
-      - '${REDIS_PASSWORD:-replace_with_local_redis_password}'
+      - '${REDIS_PASSWORD:?Set REDIS_PASSWORD in your local environment}'
     ports:
       - '127.0.0.1:${REDIS_PORT:-6380}:6379'
     volumes:
       - fincore_redis_data:/data
     healthcheck:
-      test:
-        ['CMD', 'redis-cli', '-a', '${REDIS_PASSWORD:-replace_with_local_redis_password}', 'ping']
+      test: ['CMD', 'redis-cli', 'ping']
       interval: 10s
       timeout: 5s
       retries: 5
       start_period: 5s
 
   backend:
+    <<: *app-hardening
+    networks: [data, web]
     build:
       context: .
       dockerfile: apps/backend/Dockerfile
@@ -51,7 +67,7 @@ services:
     environment:
       NODE_ENV: production
       BACKEND_PORT: '4000'
-      DATABASE_URL: 'postgresql://${POSTGRES_USER:-fincore_user}:${POSTGRES_PASSWORD:-replace_with_local_postgres_password}@postgres:5432/${POSTGRES_DB:-fincore_dev}?schema=public'
+      DATABASE_URL: 'postgresql://${POSTGRES_USER:-fincore_user}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in your local environment}@postgres:5432/${POSTGRES_DB:-fincore_dev}?schema=public'
       JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:?Set JWT_ACCESS_SECRET in your local environment}
       JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:?Set JWT_REFRESH_SECRET in your local environment}
       PAYMENT_WEBHOOK_SECRET: ${PAYMENT_WEBHOOK_SECRET:?Set PAYMENT_WEBHOOK_SECRET in your local environment}
@@ -76,6 +92,10 @@ services:
       start_period: 20s
 
   analytics:
+    <<: *app-hardening
+    networks: [analytics]
+    read_only: true
+    tmpfs: [/tmp]
     build:
       context: .
       dockerfile: apps/analytics-service/Dockerfile
@@ -98,6 +118,8 @@ services:
       start_period: 10s
 
   frontend:
+    <<: *app-hardening
+    networks: [web]
     build:
       context: .
       dockerfile: apps/frontend/Dockerfile
@@ -123,6 +145,13 @@ services:
       timeout: 4s
       retries: 5
       start_period: 20s
+
+# The frontend cannot reach PostgreSQL or Redis, and analytics (which no service calls yet)
+# is alone. `internal: true` is not used: it would disable the loopback ports above.
+networks:
+  data:
+  web:
+  analytics:
 
 volumes:
   fincore_postgres_data:
