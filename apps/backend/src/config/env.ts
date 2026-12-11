@@ -50,6 +50,24 @@ const jwtSecretSchema = z
 
 const booleanString = z.enum(['true', 'false']).transform((value) => value === 'true');
 
+/**
+ * Express "trust proxy" as a validated hop count. "false" (the default) trusts no proxy, so
+ * req.ip is the socket address and X-Forwarded-For is ignored. "1" to "3" trust exactly that
+ * many reverse-proxy hops, counted from the right of X-Forwarded-For. Set it to the verified
+ * number of proxies in front of the deployment: too low makes clients share one rate-limit
+ * bucket, too high lets clients choose their own req.ip. "true", IP lists and subnet names are
+ * rejected: trusting every hop would let a client choose its own req.ip by forging the header.
+ */
+const trustProxySchema = z
+  .string()
+  .trim()
+  .default('false')
+  .transform((value) => (value === '' ? 'false' : value))
+  .refine((value) => value === 'false' || /^[1-3]$/.test(value), {
+    error: 'TRUST_PROXY must be "false" or a proxy hop count from 1 to 3',
+  })
+  .transform((value): false | number => (value === 'false' ? false : Number(value)));
+
 const envSchema = z
   .object({
     NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
@@ -67,6 +85,7 @@ const envSchema = z
       .regex(ttlPattern, 'JWT_REFRESH_TTL must match e.g. 7d, 24h')
       .default('7d'),
     CORS_ALLOWED_ORIGINS: z.string().default('http://localhost:3000'),
+    TRUST_PROXY: trustProxySchema,
     // Required in every environment. Never fall back to a public/default value.
     PAYMENT_WEBHOOK_SECRET: webhookSecretSchema,
     PAYMENT_WEBHOOK_REPLAY_WINDOW_SECONDS: z.coerce.number().int().min(30).max(3600).default(300),
@@ -114,6 +133,13 @@ const envSchema = z
       .min(60_000)
       .max(86_400_000)
       .default(1_800_000),
+    // Optional FinCore AI Assistant (analytics service). Unset: the assistant route returns 503.
+    ANALYTICS_SERVICE_URL: z
+      .url()
+      .optional()
+      .or(z.literal('').transform(() => undefined)),
+    INTERNAL_SERVICE_TOKEN: z.string().optional(),
+    ASSISTANT_TIMEOUT_MS: z.coerce.number().int().min(1000).max(120_000).default(45_000),
   })
   .refine((env) => env.JWT_ACCESS_SECRET !== env.JWT_REFRESH_SECRET, {
     error: 'JWT_ACCESS_SECRET and JWT_REFRESH_SECRET must be distinct values',

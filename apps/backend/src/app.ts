@@ -41,6 +41,9 @@ export function createApp(deps: {
   const app = express();
 
   app.disable('x-powered-by');
+  // Validated in loadConfig: false (no proxy) or an exact hop count. Sets req.ip, which the
+  // login rate limiter and audit events use as the client address.
+  app.set('trust proxy', config.TRUST_PROXY);
   // First, so requests rejected by later middleware (CORS, malformed JSON) are logged too.
   app.use(correlationIdMiddleware);
   app.use(requestLogger);
