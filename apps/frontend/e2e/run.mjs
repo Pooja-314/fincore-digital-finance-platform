@@ -215,6 +215,22 @@ await check('an outage shows an error without signing out', EMAILS.a, async (pag
   await sees(page, 'Available balance');
 });
 
+await check(
+  'the assistant answers with sources and a read-only transfer lookup',
+  EMAILS.a,
+  async (page) => {
+    await open(page, '/assistant');
+    await page.getByLabel('Your question').fill('How are transfers kept idempotent?');
+    await page.getByRole('button', { name: 'Ask' }).click();
+    await sees(page, 'Creating a transfer requires an Idempotency-Key header. [1]');
+    await sees(page, 'docs/architecture/transfers-and-analytics.md');
+    await page.getByLabel('Your question').fill(`transfer ${WALLET_B}`);
+    await page.getByRole('button', { name: 'Ask' }).click();
+    await sees(page, 'You are not authorized to view that transfer.');
+    await sees(page, 'Read-only transfer lookup: forbidden');
+  },
+);
+
 await check('signing out clears the session', EMAILS.a, async (page) => {
   await page.getByRole('button', { name: 'Sign out' }).first().click();
   await page.waitForURL(`${ORIGIN}/login`);
@@ -240,13 +256,13 @@ for (const [size, width] of [
   await check(
     `customer pages fit a ${size}`,
     EMAILS.a,
-    fits(['/dashboard', '/accounts', '/transfers', '/payments', '/transactions']),
+    fits(['/dashboard', '/accounts', '/transfers', '/payments', '/transactions', '/assistant']),
     viewport,
   );
   await check(
     `operations pages fit a ${size}`,
     EMAILS.analyst,
-    fits(['/ops', '/ops/reconciliation', '/ops/activity', '/ops/notifications']),
+    fits(['/ops', '/ops/reconciliation', '/ops/activity', '/ops/notifications', '/ops/assistant']),
     viewport,
   );
 }

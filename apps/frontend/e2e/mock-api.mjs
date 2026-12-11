@@ -359,6 +359,35 @@ export function createMockApi({ rich = true, origin = 'http://localhost:3000' } 
     };
 
     if (path === '/api/v1/auth/me') return [200, { data: { user: auth } }];
+    if (path === '/api/v1/assistant/chat' && method === 'POST') {
+      // Stand-in for the analytics service: the real retrieval is tested in pytest.
+      const transferQuestion = /transfer\s+[0-9a-f-]{36}/i.test(body?.question ?? '');
+      return [
+        200,
+        {
+          data: transferQuestion
+            ? {
+                answer: 'You are not authorized to view that transfer.',
+                provider: 'mock',
+                citations: [],
+                tool_calls: [{ name: 'get_transfer_status', outcome: 'forbidden' }],
+              }
+            : {
+                answer: 'Creating a transfer requires an Idempotency-Key header. [1]',
+                provider: 'mock',
+                citations: [
+                  {
+                    id: 1,
+                    source: 'docs/architecture/transfers-and-analytics.md',
+                    heading: 'Endpoints',
+                    excerpt: 'Requires Idempotency-Key header',
+                  },
+                ],
+                tool_calls: [],
+              },
+        },
+      ];
+    }
     if (path === '/api/v1/accounts') {
       return [
         200,

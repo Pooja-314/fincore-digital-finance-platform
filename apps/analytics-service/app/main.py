@@ -6,15 +6,24 @@ import hmac
 import json
 import logging
 import os
+from dataclasses import dataclass
 from datetime import datetime, timezone
+from functools import lru_cache
+from pathlib import Path
 from uuid import uuid4
 
-from fastapi import Depends, FastAPI, HTTPException
+from fastapi import Depends, FastAPI, Header, HTTPException
 from fastapi.security import APIKeyHeader
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from app.assistant.knowledge import KnowledgeIndex, default_docs_dir, load_chunks
+from app.assistant.llm import LLMProvider, LLMProviderError, provider_from_env
+from app.assistant.service import answer_question
+from app.assistant.tools import TransferStatusTool, transfer_tool_from_env
 from app.risk import build_operations_report, evaluate_risk, get_synthetic_sample_dataset
 from app.schemas import (
+    AssistantChatRequest,
+    AssistantChatResponse,
     OperationsReportRequest,
     OperationsReportResponse,
     RiskAnalysisRequest,
@@ -87,6 +96,26 @@ def require_internal_service_token(token: str | None = Depends(internal_service_
         )
 
 
+@lru_cache(maxsize=4)
+def _index_for(docs_dir: str) -> KnowledgeIndex:
+    return KnowledgeIndex(load_chunks(Path(docs_dir)))
+
+
+@dataclass
+class AssistantDeps:
+    index: KnowledgeIndex
+    provider: LLMProvider
+    tool: TransferStatusTool
+
+
+def get_assistant_deps() -> AssistantDeps:
+    try:
+        provider = provider_from_env()
+    except LLMProviderError as exc:
+        raise HTTPException(status_code=503, detail="Assistant language model is not configured") from exc
+    return AssistantDeps(_index_for(str(default_docs_dir())), provider, transfer_tool_from_env())
+
+
 def create_app() -> FastAPI:
     app = FastAPI(
         title="FinCore Risk Analytics Service",
@@ -138,6 +167,30 @@ def create_app() -> FastAPI:
     )
     def operations_report(payload: OperationsReportRequest) -> OperationsReportResponse:
         return build_operations_report(payload.transactions)
+
+    @app.post(
+        "/api/v1/assistant/chat",
+        response_model=AssistantChatResponse,
+        dependencies=[Depends(require_internal_service_token)],
+    )
+    def assistant_chat(
+        payload: AssistantChatRequest,
+        deps: AssistantDeps = Depends(get_assistant_deps),
+        x_user_authorization: str | None = Header(default=None),
+    ) -> AssistantChatResponse:
+        try:
+            result = answer_question(
+                payload.question, x_user_authorization, deps.index, deps.provider, deps.tool
+            )
+        except LLMProviderError as exc:
+            logger.warning(json.dumps({"event": "assistant_llm_failure", "provider": deps.provider.name}))
+            raise HTTPException(status_code=502, detail="Assistant language model is unavailable") from exc
+        return AssistantChatResponse(
+            answer=result.answer,
+            citations=result.citations,  # type: ignore[arg-type]
+            tool_calls=result.tool_calls,  # type: ignore[arg-type]
+            provider=deps.provider.name,
+        )
 
     return app
 

@@ -77,6 +77,43 @@ paths:
           description: Invalid request
         '503':
           description: Internal service token is not configured
+  /api/v1/assistant/chat:
+    post:
+      operationId: postAssistantChat
+      summary: Ask the FinCore AI Assistant
+      description: >-
+        Answers from FinCore documentation with source citations. A question that names a
+        transfer ID runs one read-only lookup through the backend's transfers API, using the
+        end user's token from X-User-Authorization; the backend decides access.
+      security:
+        - InternalServiceToken: []
+      parameters:
+        - name: X-User-Authorization
+          in: header
+          required: false
+          description: The end user's bearer token, forwarded by the backend.
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AssistantChatRequest'
+      responses:
+        '200':
+          description: Answer with citations and any tool calls
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AssistantChatResponse'
+        '401':
+          description: Missing or invalid internal service token
+        '422':
+          description: Invalid request
+        '502':
+          description: The language model failed
+        '503':
+          description: Internal service token or language model is not configured
 components:
   securitySchemes:
     InternalServiceToken:
@@ -120,3 +157,33 @@ components:
           minItems: 1
           maxItems: 5000
           items: { $ref: '#/components/schemas/TransactionEvent' }
+    AssistantChatRequest:
+      type: object
+      additionalProperties: false
+      required: [question]
+      properties:
+        question: { type: string, minLength: 1, maxLength: 1000 }
+    AssistantChatResponse:
+      type: object
+      required: [answer, citations, tool_calls, provider]
+      properties:
+        answer: { type: string }
+        provider: { type: string, enum: [mock, openai] }
+        citations:
+          type: array
+          items:
+            type: object
+            required: [id, source, heading, excerpt]
+            properties:
+              id: { type: integer }
+              source: { type: string }
+              heading: { type: string }
+              excerpt: { type: string }
+        tool_calls:
+          type: array
+          items:
+            type: object
+            required: [name, outcome]
+            properties:
+              name: { type: string, enum: [get_transfer_status] }
+              outcome: { type: string, enum: [ok, unauthorized, forbidden, not_found, unavailable] }

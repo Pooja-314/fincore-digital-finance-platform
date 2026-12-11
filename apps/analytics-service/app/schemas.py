@@ -97,3 +97,28 @@ class OperationsReportResponse(BaseModel):
     failure_rate_percent: str
     unique_accounts: int
     currency_volumes: list[CurrencyVolume]
+
+
+class AssistantChatRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    question: str = Field(min_length=1, max_length=1000)
+
+
+class AssistantCitation(BaseModel):
+    id: int
+    source: str
+    heading: str
+    excerpt: str
+
+
+class AssistantToolCall(BaseModel):
+    name: Literal["get_transfer_status"]
+    outcome: Literal["ok", "unauthorized", "forbidden", "not_found", "unavailable"]
+
+
+class AssistantChatResponse(BaseModel):
+    answer: str
+    citations: list[AssistantCitation]
+    tool_calls: list[AssistantToolCall]
+    provider: str

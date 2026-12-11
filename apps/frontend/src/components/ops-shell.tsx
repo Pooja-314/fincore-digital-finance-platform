@@ -19,6 +19,7 @@ export function OpsShell({ children }: { children: ReactNode }) {
     ...(canReconcile(user) ? [{ href: '/ops/reconciliation', label: 'Reconciliation' }] : []),
     { href: '/ops/activity', label: 'Activity' },
     { href: '/ops/notifications', label: 'Notifications' },
+    { href: '/ops/assistant', label: 'Assistant' },
   ];
   const isCurrent = (href: string) =>
     href === '/ops' ? pathname === href : pathname.startsWith(href);

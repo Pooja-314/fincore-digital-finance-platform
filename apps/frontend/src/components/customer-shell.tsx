@@ -3,6 +3,7 @@
 import clsx from 'clsx';
 import {
   ArrowLeftRight,
+  Bot,
   CreditCard,
   LayoutDashboard,
   LogOut,
@@ -21,6 +22,7 @@ const NAV = [
   { href: '/transfers', label: 'Transfers', icon: ArrowLeftRight },
   { href: '/payments', label: 'Deposits', icon: CreditCard },
   { href: '/transactions', label: 'Activity', icon: ReceiptText },
+  { href: '/assistant', label: 'Assistant', icon: Bot },
 ];
 
 export function CustomerShell({ children }: { children: ReactNode }) {
@@ -108,7 +110,7 @@ export function CustomerShell({ children }: { children: ReactNode }) {
 
       <nav
         aria-label="Main"
-        className="fixed inset-x-0 bottom-0 z-20 grid grid-cols-5 border-t border-line bg-white pb-[env(safe-area-inset-bottom)] md:hidden"
+        className="fixed inset-x-0 bottom-0 z-20 grid grid-cols-6 border-t border-line bg-white pb-[env(safe-area-inset-bottom)] md:hidden"
       >
         {NAV.map(({ href, label, icon: Icon }) => (
           <Link

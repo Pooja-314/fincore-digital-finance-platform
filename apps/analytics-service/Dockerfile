@@ -9,6 +9,10 @@ COPY apps/analytics-service/pyproject.toml apps/analytics-service/uv.lock ./
 RUN uv sync --frozen --no-dev --no-install-project
 
 COPY apps/analytics-service/app ./app
+# Documentation the AI Assistant answers from (read-only, no credentials-bearing folders).
+COPY docs/architecture ./docs/architecture
+COPY docs/security ./docs/security
+COPY docs/ops ./docs/ops
 ENV PATH="/opt/venv/bin:$PATH"
 RUN groupadd --system --gid 10001 app \
     && useradd --system --uid 10001 --gid app --create-home app \

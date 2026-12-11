@@ -808,6 +808,74 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+  /api/v1/assistant/chat:
+    post:
+      operationId: postAssistantChat
+      summary: Ask the FinCore AI Assistant (any signed-in role; read-only)
+      description: >-
+        Proxies the question to the analytics service. Answers cite FinCore documentation. A
+        question that names a transfer ID triggers one read-only lookup through
+        GET /api/v1/transfers/{transferId} with the caller's own token, so the usual access
+        rules apply. The assistant never creates, changes or reverses anything.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [question]
+              properties:
+                question: { type: string, minLength: 1, maxLength: 1000 }
+      responses:
+        '200':
+          description: Answer with citations and any tool calls
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: object
+                    required: [answer, provider, citations, tool_calls]
+                    properties:
+                      answer: { type: string }
+                      provider: { type: string }
+                      citations:
+                        type: array
+                        items:
+                          type: object
+                          required: [id, source, heading, excerpt]
+                          properties:
+                            id: { type: integer }
+                            source: { type: string }
+                            heading: { type: string }
+                            excerpt: { type: string }
+                      tool_calls:
+                        type: array
+                        items:
+                          type: object
+                          required: [name, outcome]
+                          properties:
+                            name: { type: string }
+                            outcome: { type: string }
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '502':
+          description: The assistant or its language model is unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '503':
+          description: The assistant is not configured
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
 components:
   securitySchemes:
     BearerAuth:

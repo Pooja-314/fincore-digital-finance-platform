@@ -12,6 +12,7 @@ import {
   SandboxMockPaymentProvider,
 } from './payments/provider.interface.js';
 import { createAccountsRouter } from './routes/accounts.routes.js';
+import { createAssistantRouter } from './routes/assistant.routes.js';
 import { createAuthRouter } from './routes/auth.routes.js';
 import { createAdminRouter, createCustomersRouter } from './routes/customers.routes.js';
 import { createNotificationOpsRouter } from './routes/notification-ops.routes.js';
@@ -102,6 +103,7 @@ export function createApp(deps: {
   app.use('/api/v1/transfers', createTransfersRouter(prisma, config));
   app.use('/api/v1/payments', createPaymentsRouter(prisma, config, paymentProvider));
   app.use('/api/v1/webhooks', createWebhooksRouter(prisma, providerRegistry));
+  app.use('/api/v1/assistant', createAssistantRouter(prisma, config));
 
   app.use(notFoundHandler);
   app.use(errorHandler);
