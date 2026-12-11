@@ -26,14 +26,14 @@ const pageSchema = z.object({
 });
 
 const discrepancyFilterSchema = z.object({
-  type: z.nativeEnum(ReconciliationIssueType).optional(),
-  severity: z.nativeEnum(ReconciliationSeverity).optional(),
-  paymentId: z.string().uuid().optional(),
+  type: z.enum(ReconciliationIssueType).optional(),
+  severity: z.enum(ReconciliationSeverity).optional(),
+  paymentId: z.uuid().optional(),
   providerReference: z.string().min(1).max(160).optional(),
 });
 
 const runIdParamsSchema = z.object({
-  runId: z.string().uuid(),
+  runId: z.uuid(),
 });
 
 function engineOptions(config: BackendConfig): ReconciliationEngineOptions {
@@ -146,7 +146,7 @@ export function createReconciliationRouter(prisma: PrismaClient, config: Backend
     requireRoles('ADMIN', 'RISK_ANALYST'),
     asyncHandler(async (req, res) => {
       const params = runIdParamsSchema.parse(req.params);
-      const query = pageSchema.merge(discrepancyFilterSchema).parse(req.query);
+      const query = pageSchema.extend(discrepancyFilterSchema.shape).parse(req.query);
       const result = await listReconciliationDiscrepancies(prisma, params.runId, query);
       res.status(200).json({
         data: { items: result.items },

@@ -38,14 +38,14 @@ const webhookSecretSchema = z
   .string()
   .min(32, 'PAYMENT_WEBHOOK_SECRET must be at least 32 characters long')
   .refine(isStrongWebhookSecret, {
-    message: 'PAYMENT_WEBHOOK_SECRET must be a non-placeholder secret with sufficient entropy',
+    error: 'PAYMENT_WEBHOOK_SECRET must be a non-placeholder secret with sufficient entropy',
   });
 
 const jwtSecretSchema = z
   .string()
   .min(32, 'JWT secrets must be at least 32 characters long')
   .refine(isStrongJwtSecret, {
-    message: 'JWT secrets must not be placeholders and must have sufficient entropy',
+    error: 'JWT secrets must not be placeholders and must have sufficient entropy',
   });
 
 const booleanString = z.enum(['true', 'false']).transform((value) => value === 'true');
@@ -71,7 +71,7 @@ const envSchema = z
     PAYMENT_WEBHOOK_SECRET: webhookSecretSchema,
     PAYMENT_WEBHOOK_REPLAY_WINDOW_SECONDS: z.coerce.number().int().min(30).max(3600).default(300),
     // PostgreSQL-backed notification worker. Delivery is MOCK-only in this milestone.
-    NOTIFICATION_WORKER_ENABLED: booleanString.default('true'),
+    NOTIFICATION_WORKER_ENABLED: booleanString.default(true),
     NOTIFICATION_WORKER_POLL_INTERVAL_MS: z.coerce
       .number()
       .int()
@@ -116,13 +116,13 @@ const envSchema = z
       .default(1_800_000),
   })
   .refine((env) => env.JWT_ACCESS_SECRET !== env.JWT_REFRESH_SECRET, {
-    message: 'JWT_ACCESS_SECRET and JWT_REFRESH_SECRET must be distinct values',
+    error: 'JWT_ACCESS_SECRET and JWT_REFRESH_SECRET must be distinct values',
     path: ['JWT_REFRESH_SECRET'],
   })
   .refine(
     (env) => env.NOTIFICATION_WORKER_BACKOFF_MAX_MS >= env.NOTIFICATION_WORKER_BACKOFF_BASE_MS,
     {
-      message:
+      error:
         'NOTIFICATION_WORKER_BACKOFF_MAX_MS must be greater than or equal to NOTIFICATION_WORKER_BACKOFF_BASE_MS',
       path: ['NOTIFICATION_WORKER_BACKOFF_MAX_MS'],
     },

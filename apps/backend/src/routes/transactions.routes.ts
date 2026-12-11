@@ -19,7 +19,7 @@ const transactionsQuerySchema = z.object({
   journalType: z
     .enum(['TRANSFER', 'DEPOSIT', 'WITHDRAWAL', 'FEE', 'SETTLEMENT', 'REVERSAL', 'ADJUSTMENT'])
     .optional(),
-  accountId: z.string().uuid().optional(),
+  accountId: z.uuid().optional(),
 });
 
 export function createTransactionsRouter(prisma: PrismaClient, config: BackendConfig): Router {

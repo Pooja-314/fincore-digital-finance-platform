@@ -2,24 +2,35 @@
 
 ## npm audit
 
-After the PostCSS lockfile fix described below, `npm audit --json` returns exit code 1 and reports **8 affected package findings** (5 high, 1 moderate, 2 critical), down from 10. The production-only result is **5 findings** (all high), down from 7. These are affected package findings, not a count of unique CVEs.
+Fresh audit on 11 December 2026, after upgrading Zod (see below): `npm audit` reports **7 affected package findings** (4 high, 1 moderate, 2 critical). The production-only audit used by CI reports **4 findings, all high**, down from 5. These count affected packages, not unique CVEs.
 
-Direct findings:
+### Fixed: Zod 3.25.76 → 4.6.7 (high)
 
-- `next` (moderate): **resolved** without upgrading Next.js 15.5.29. It was reported only because of its nested PostCSS copy.
-- `prisma` (high): direct backend development dependency; the advisory spans current Prisma 6.x and the remediation needs Prisma compatibility review.
-- `zod` (high): direct runtime dependency at 3.25.76; the fixed release is Zod 4.6.7 (major schema migration; no patched Zod 3 release is listed).
-- `vitest` (critical): direct backend test dependency; npm offers Vitest 5.1.2 (major).
+Zod validates every API request body, so its memory-exhaustion advisory was reachable from untrusted input. Both the backend and frontend now use Zod 4.6.7. The migration:
 
-Transitive findings:
+- replaced deprecated calls (`z.string().uuid()` → `z.uuid()`, `z.string().email()` → `z.email()`, `z.nativeEnum` → `z.enum`, `.merge` → `.extend`, the refinement `message` option → `error`);
+- changed one default to the parsed type (`NOTIFICATION_WORKER_ENABLED` defaults to `true`, as before);
+- updated the frontend form resolver's types.
 
-- `@prisma/config` (high), `deepmerge-ts` (high), and `effect` (high) beneath Prisma.
-- `postcss` (high): **resolved in the lockfile**. The override in the root `package.json` was not taking effect because `package-lock.json` still held a stale nested 8.4.31 entry. That entry was removed, so Next.js now resolves to the existing PostCSS 8.5.34. A clean `npm ci` and Next.js production build passed in a separate copy. Existing `node_modules` folders keep 8.4.31 until dependencies are next installed.
-- `@vitest/mocker` (moderate) and `tinypool` (critical) under Vitest; npm's suggested Vitest update is major.
+Behavior changes to be aware of:
 
-A potential narrow remediation candidate for a later approved change is Effect to 3.22.1 (same major). It is not applied. Prisma/deepmerge ranges need compatibility review; Zod and Vitest need major upgrades. All other dependency changes were deferred by direction, and `npm audit fix` was not run.
+- **Validation messages:** the wording of Zod's built-in messages changed. Error codes and fields are unchanged, and custom messages such as the password rules are kept.
+- **Stricter ID check:** `z.uuid()` accepts only RFC 9562 UUIDs. Database-generated IDs and every fixed ID in the tests already comply.
 
-The current CI job's production-only audit is expected to fail on the outstanding production findings. Full-tree critical findings are also unresolved. No claim of a clean dependency audit is made.
+Type checks, lint, formatting, the backend and frontend builds, 161 database-free backend tests, 11 frontend tests and the browser checks pass. **The database integration suite must pass with Zod 4 before this change is committed.**
+
+### Not fixed: Prisma 6.19.3 chain (4 high)
+
+- **Path:** `@prisma/client` → (peer) `prisma` → `@prisma/config` 6.19.3, which pins `deepmerge-ts` 7.1.5 (stack exhaustion on recursive objects) and `effect` 3.21.0 (ReDoS in `Schema.TemplateLiteral`).
+- **Fix:** Prisma 7.10.1 or later. That is a major upgrade: it requires a PostgreSQL driver adapter (`@prisma/adapter-pg`), a `prisma.config.ts` file, a new client generator, explicit environment loading, and different connection-pool and SSL defaults.
+- **Why not now:** FinCore's ledger relies on raw SQL, row locks and transaction behavior. Changing the database driver needs its own review and a full integration and recovery-drill run. A version override was considered but not applied, because it would run Prisma with versions it was not released with.
+- **Remaining risk: low.** `@prisma/config` runs only in Prisma CLI commands (`generate`, `migrate`) on configuration that developers control. It is not reachable from API requests. The CLI is also installed in the backend image, as a peer dependency of `@prisma/client`, but the image does not run it on start-up.
+
+### Not fixed: Vitest (2 critical, 1 moderate, development only)
+
+`vitest`, `tinypool` and `@vitest/mocker` affect only the test runner and are not in any production image. The fix is a major Vitest upgrade.
+
+The CI dependency-audit job therefore still fails, by design, until the Prisma upgrade is done. It has not been weakened.
 
 Advisory references reviewed:
 

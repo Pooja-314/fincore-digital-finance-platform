@@ -21,11 +21,11 @@ const accountListQuerySchema = z.object({
     .string()
     .regex(/^[A-Z]{3}$/)
     .optional(),
-  customerId: z.string().uuid().optional(),
+  customerId: z.uuid().optional(),
 });
 
 const accountIdParamSchema = z.object({
-  accountId: z.string().uuid(),
+  accountId: z.uuid(),
 });
 
 const ledgerEntriesQuerySchema = z.object({

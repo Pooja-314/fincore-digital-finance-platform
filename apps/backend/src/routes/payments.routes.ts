@@ -16,7 +16,7 @@ import { initiatePayment } from '../services/payment.service.js';
 
 const createPaymentSchema = z
   .object({
-    accountId: z.string().uuid(),
+    accountId: z.uuid(),
     amountMinor: z
       .string()
       .regex(/^[1-9]\d{0,17}$/, 'amountMinor must be a strictly positive base-10 integer string'),
@@ -35,7 +35,7 @@ const listPaymentsQuerySchema = z.object({
 });
 
 const paymentIdParamSchema = z.object({
-  paymentId: z.string().uuid(),
+  paymentId: z.uuid(),
 });
 
 export function createPaymentsRouter(

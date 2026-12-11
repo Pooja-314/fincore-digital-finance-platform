@@ -14,8 +14,8 @@ import { executeTransfer, reverseTransfer } from '../services/transfer.service.j
 
 const createTransferSchema = z
   .object({
-    sourceAccountId: z.string().uuid(),
-    destinationAccountId: z.string().uuid(),
+    sourceAccountId: z.uuid(),
+    destinationAccountId: z.uuid(),
     amountMinor: z
       .string()
       .regex(/^[1-9]\d{0,17}$/, 'amountMinor must be a strictly positive base-10 integer string'),
@@ -25,7 +25,7 @@ const createTransferSchema = z
   .strict();
 
 const transferIdParamSchema = z.object({
-  transferId: z.string().uuid(),
+  transferId: z.uuid(),
 });
 
 const reverseTransferSchema = z

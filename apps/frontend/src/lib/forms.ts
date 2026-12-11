@@ -3,9 +3,7 @@ import { z } from 'zod';
 import { toMinorUnits } from './api';
 
 /** Connects a Zod schema to React Hook Form. */
-export function zodResolver<T extends FieldValues>(
-  schema: z.ZodType<T, z.ZodTypeDef, T>,
-): Resolver<T> {
+export function zodResolver<T extends FieldValues>(schema: z.ZodType<T, T>): Resolver<T> {
   return (values) => {
     const result = schema.safeParse(values);
     if (result.success) return { values: result.data, errors: {} };
@@ -18,7 +16,7 @@ export function zodResolver<T extends FieldValues>(
 }
 
 // These mirror the backend's rules for quick feedback. The backend remains the authority.
-const email = z.string().trim().email('Enter a valid email address.').max(255);
+const email = z.string().trim().pipe(z.email('Enter a valid email address.').max(255));
 
 export const loginSchema = z.object({
   email,
@@ -40,7 +38,7 @@ export const registerSchema = z.object({
 });
 export type RegisterValues = z.infer<typeof registerSchema>;
 
-export const isAccountId = (value: string): boolean => z.string().uuid().safeParse(value).success;
+export const isAccountId = (value: string): boolean => z.uuid().safeParse(value).success;
 
 /** Returns why an amount cannot be used, or undefined when it can. */
 export function amountProblem(
