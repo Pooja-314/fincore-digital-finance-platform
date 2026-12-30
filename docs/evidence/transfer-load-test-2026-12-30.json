@@ -1,0 +1,55 @@
+{
+  "race": {
+    "rounds": 50,
+    "result": "one of two transfers succeeded every time; no negative balance"
+  },
+  "load": [
+    {
+      "scenario": "independent accounts",
+      "transfers": 2000,
+      "concurrency": 16,
+      "transfersPerSecond": 87,
+      "latencyMs": {
+        "p50": 177.9,
+        "p95": 234,
+        "p99": 271
+      },
+      "statuses": {
+        "201": 2000
+      },
+      "errorRate": 0,
+      "maxSessionsWaitingOnLocks": 0,
+      "deadlocks": 0
+    },
+    {
+      "scenario": "every transfer debits the same account",
+      "transfers": 2000,
+      "concurrency": 16,
+      "transfersPerSecond": 48,
+      "latencyMs": {
+        "p50": 337.3,
+        "p95": 376.4,
+        "p99": 408.2
+      },
+      "statuses": {
+        "201": 2000
+      },
+      "errorRate": 0,
+      "maxSessionsWaitingOnLocks": 15,
+      "deadlocks": 0
+    }
+  ],
+  "ledger": {
+    "unbalancedJournals": 0,
+    "transfersRecorded": 6050
+  },
+  "environment": {
+    "cpu": "Intel(R) Xeon(R) Processor @ 2.10GHz",
+    "cores": 2,
+    "memoryGB": 8,
+    "node": "v22.24.0",
+    "postgres": "16.16 (Ubuntu 16.16-0ubuntu0.24.04.1)",
+    "note": "client, API and database share this machine",
+    "prisma": "6.19.3, JS query engine (engineType=client, @prisma/adapter-pg); the shipped app uses the native engine, so rerun before quoting"
+  }
+}
