@@ -19,7 +19,14 @@ Behavior changes to be aware of:
 
 Type checks, lint, formatting, the backend and frontend builds, 161 database-free backend tests, 11 frontend tests and the browser checks pass. **Validation: 287/287 backend tests passed, including database integration tests against an isolated PostgreSQL database. Frontend tests and browser checks passed, and the backend and frontend production builds succeeded.**
 
-### Not fixed: Prisma 6.19.3 chain (4 high)
+### Fixed by a scoped override: Prisma 6.19.3 chain (4 high)
+
+**Update, 30 December 2026.** The root `package.json` now overrides these two packages for `@prisma/config@6.19.3` only: `effect` 3.22.1 and `deepmerge-ts` 8.0.2. This replaces the decision below not to use overrides. Both advisories were reproduced on the old versions and no longer reproduce. Prisma's configuration results, generated client and calls to its migration engine are the same with both sets. `npm audit --omit=dev` reports 0 findings.
+
+- **Residual risk:** Prisma 6.19.3 was not released with these versions. Prisma 7.10.1 does ship `deepmerge-ts` 8.0.2.
+- **Upkeep:** the override applies to 6.19.3 only and stops working if Prisma changes. Remove it then, and run the audit again.
+
+The rest of this section is the investigation of 11 December, kept for the record.
 
 Investigated on 11 December 2026.
 
@@ -83,7 +90,7 @@ Reassess Prisma when a stable release is published whose dependency tree include
 
 `vitest`, `tinypool` and `@vitest/mocker` affect only the test runner and are not in any production image. The fix is a major Vitest upgrade.
 
-The CI dependency-audit job therefore still fails, by design, pending an upstream Prisma release that resolves both vulnerable dependency findings. A Prisma major-version upgrade alone is not sufficient unless its dependency tree is verified to contain fixed versions. The audit job has not been weakened.
+On 11 December the CI dependency-audit job therefore still failed, by design, pending an upstream Prisma release that resolves both vulnerable dependency findings. A Prisma major-version upgrade alone is not sufficient unless its dependency tree is verified to contain fixed versions. The audit job has not been weakened.
 
 Advisory references reviewed:
 
